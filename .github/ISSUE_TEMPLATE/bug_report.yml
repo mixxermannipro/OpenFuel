@@ -1,0 +1,52 @@
+name: Bug Report
+description: Einen Fehler in OpenFuel melden
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Danke für deine Meldung. Bitte fülle die Felder aus, damit der Fehler schnell gefunden wird.
+        Sicherheitslücken bitte nicht hier melden, sondern über SECURITY.md.
+  - type: textarea
+    id: beschreibung
+    attributes:
+      label: Was ist passiert?
+      description: Beschreibe den Fehler kurz und klar.
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Schritte zur Reproduktion
+      description: Wie lässt sich der Fehler nachstellen?
+      placeholder: |
+        1. App öffnen
+        2. Auf Plus tippen
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: erwartet
+    attributes:
+      label: Erwartetes Verhalten
+      description: Was hätte stattdessen passieren sollen?
+    validations:
+      required: true
+  - type: input
+    id: geraet
+    attributes:
+      label: Gerät und Android-Version
+      placeholder: "z. B. Pixel 9, Android 16"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenFuel-Version oder Commit
+      placeholder: "z. B. 0.1.0 oder Commit-Hash"
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Falls hilfreich, Screenshots hier einfügen. Bitte keine API-Keys oder persönlichen Daten zeigen.

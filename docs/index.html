@@ -1,0 +1,2217 @@
+<!DOCTYPE html>
+<html lang="de" class="dark scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenFuel — Liquid Glass Ernährungstracker. Open Source & Lokal.</title>
+  <meta name="description" content="OpenFuel ist dein Open-Source Kalorien- und Nährstofftracker für Android mit Liquid Glass Design, BYOK KI-Schätzung, Offline-Barcode-Scanner, 120Hz Compose UI und 100% lokalem Datenschutz." />
+
+  <!-- Fonts: Exact OpenFuel App Typography (Plus Jakarta Sans + Inter) & JetBrains Mono for metrics -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            display: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            fuel: {
+              400: '#34D399',
+              500: '#10B981',
+              600: '#059669',
+            },
+            protein: '#38BDF8',
+            carbs: '#FBBF24',
+            fat: '#FB7185',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* =====================================================================
+       OPENFUEL LIQUID GLASS DESIGN SYSTEM & MOTION TOKENS
+       ===================================================================== */
+    :root {
+      --bg-canvas: #F3F6FA;
+      --bg-elevated: #FFFFFF;
+      --text-primary: #0B1220;
+      --text-secondary: #475569;
+      --text-muted: #64748B;
+      --glass-bg: rgba(255, 255, 255, 0.66);
+      --glass-bg-strong: rgba(255, 255, 255, 0.84);
+      --glass-border: rgba(15, 23, 42, 0.08);
+      --glass-border-top: rgba(255, 255, 255, 0.95);
+      --glass-shadow: 0 20px 50px -18px rgba(15, 23, 42, 0.12), inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
+      --spotlight-color: rgba(16, 185, 129, 0.14);
+      --spotlight-border: rgba(16, 185, 129, 0.45);
+      --grid-line: rgba(15, 23, 42, 0.045);
+      --orb-opacity: 0.32;
+    }
+
+    html.dark {
+      --bg-canvas: #06090F;
+      --bg-elevated: #0D131F;
+      --text-primary: #F8FAFC;
+      --text-secondary: #94A3B8;
+      --text-muted: #64748B;
+      --glass-bg: rgba(17, 24, 39, 0.52);
+      --glass-bg-strong: rgba(15, 21, 34, 0.78);
+      --glass-border: rgba(255, 255, 255, 0.085);
+      --glass-border-top: rgba(255, 255, 255, 0.22);
+      --glass-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.72), inset 0 1px 0 0 rgba(255, 255, 255, 0.14);
+      --spotlight-color: rgba(52, 211, 153, 0.13);
+      --spotlight-border: rgba(52, 211, 153, 0.48);
+      --grid-line: rgba(255, 255, 255, 0.035);
+      --orb-opacity: 0.48;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      overflow-x: hidden;
+      transition: background-color 0.45s cubic-bezier(0.22, 1, 0.36, 1), color 0.35s ease;
+    }
+
+    /* Architectural Background Micro-Grid */
+    .bg-grid-pattern {
+      background-image:
+        linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+      background-size: 56px 56px;
+      mask-image: radial-gradient(ellipse 85% 65% at 50% 15%, #000 35%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 15%, #000 35%, transparent 100%);
+    }
+
+    /* Ambient Drifting Aurora Orbs */
+    .aurora-orb {
+      position: fixed;
+      border-radius: 9999px;
+      filter: blur(110px);
+      pointer-events: none;
+      z-index: 0;
+      opacity: var(--orb-opacity);
+      will-change: transform;
+      transition: opacity 0.5s ease;
+    }
+
+    @keyframes floatOrb1 {
+      0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+      33% { transform: translate3d(6vw, 4vh, 0) scale(1.08); }
+      66% { transform: translate3d(-4vw, 8vh, 0) scale(0.95); }
+    }
+    @keyframes floatOrb2 {
+      0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+      40% { transform: translate3d(-7vw, -5vh, 0) scale(1.1); }
+      75% { transform: translate3d(4vw, 3vh, 0) scale(0.92); }
+    }
+    @keyframes floatOrb3 {
+      0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+      50% { transform: translate3d(5vw, -6vh, 0) scale(1.12); }
+    }
+
+    .orb-1 { animation: floatOrb1 19s ease-in-out infinite; }
+    .orb-2 { animation: floatOrb2 23s ease-in-out infinite; }
+    .orb-3 { animation: floatOrb3 27s ease-in-out infinite; }
+
+    /* =====================================================================
+       LIQUID GLASS CARD WITH CURSOR-TRACKED SPECULAR SPOTLIGHT
+       ===================================================================== */
+    .liquid-glass {
+      position: relative;
+      background: var(--glass-bg);
+      backdrop-filter: blur(26px) saturate(185%);
+      -webkit-backdrop-filter: blur(26px) saturate(185%);
+      border: 1px solid var(--glass-border);
+      border-top-color: var(--glass-border-top);
+      box-shadow: var(--glass-shadow);
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.35s ease, background-color 0.35s ease, box-shadow 0.35s ease;
+    }
+
+    .liquid-glass-strong {
+      background: var(--glass-bg-strong);
+      backdrop-filter: blur(32px) saturate(200%);
+      -webkit-backdrop-filter: blur(32px) saturate(200%);
+      border: 1px solid var(--glass-border);
+      border-top-color: var(--glass-border-top);
+      box-shadow: var(--glass-shadow);
+    }
+
+    .spotlight-card {
+      --mx: 50%;
+      --my: 50%;
+      overflow: hidden;
+    }
+
+    /* Inner surface spotlight glow */
+    .spotlight-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: radial-gradient(
+        460px circle at var(--mx) var(--my),
+        var(--spotlight-color),
+        transparent 62%
+      );
+      opacity: 0;
+      transition: opacity 0.4s ease;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* Specular rim highlight following cursor */
+    .spotlight-card::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 1px;
+      background: radial-gradient(
+        320px circle at var(--mx) var(--my),
+        var(--spotlight-border),
+        transparent 60%
+      );
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .spotlight-card:hover::before,
+    .spotlight-card:hover::after {
+      opacity: 1;
+    }
+
+    .spotlight-card > * {
+      position: relative;
+      z-index: 3;
+    }
+
+    /* =====================================================================
+       SHIMMER TEXT & MAGNETIC BUTTONS
+       ===================================================================== */
+    @keyframes gradientFlow {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+
+    .text-gradient-fuel {
+      background: linear-gradient(110deg, #34D399 0%, #2DD4BF 32%, #38BDF8 64%, #34D399 100%);
+      background-size: 240% 240%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: gradientFlow 7s ease infinite;
+    }
+
+    .btn-fuel {
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(135deg, #10B981 0%, #059669 55%, #0D9488 100%);
+      color: #ffffff;
+      box-shadow: 0 12px 32px -8px rgba(16, 185, 129, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s ease;
+    }
+
+    .btn-fuel::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -120%;
+      width: 75%;
+      height: 100%;
+      background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+      transform: skewX(-20deg);
+      transition: left 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .btn-fuel:hover::after {
+      left: 145%;
+    }
+
+    .btn-fuel:hover {
+      box-shadow: 0 18px 42px -8px rgba(16, 185, 129, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+
+    /* =====================================================================
+       SCROLL REVEAL CHOREOGRAPHY (BLUR-TO-SHARP SPRING)
+       ===================================================================== */
+    .reveal {
+      opacity: 0;
+      transform: translateY(28px) scale(0.985);
+      filter: blur(8px);
+      transition:
+        opacity 0.78s cubic-bezier(0.16, 1, 0.3, 1),
+        transform 0.78s cubic-bezier(0.16, 1, 0.3, 1),
+        filter 0.78s cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: opacity, transform, filter;
+    }
+
+    .reveal.is-visible {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      filter: blur(0);
+    }
+
+    .reveal-delay-1 { transition-delay: 90ms; }
+    .reveal-delay-2 { transition-delay: 180ms; }
+    .reveal-delay-3 { transition-delay: 270ms; }
+    .reveal-delay-4 { transition-delay: 360ms; }
+
+    /* =====================================================================
+       3D INTERACTIVE PHONE MOCKUP & FLOATING BADGES
+       ===================================================================== */
+    .phone-stage {
+      perspective: 1400px;
+    }
+
+    .phone-chassis {
+      transform-style: preserve-3d;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+
+    .phone-glare {
+      pointer-events: none;
+      background: radial-gradient(circle at var(--gx, 30%) var(--gy, 20%), rgba(255,255,255,0.22), transparent 55%);
+      transition: opacity 0.3s ease;
+    }
+
+    @keyframes floatSlow {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-9px); }
+    }
+    .float-badge-1 { animation: floatSlow 5.2s ease-in-out infinite; }
+    .float-badge-2 { animation: floatSlow 6.4s ease-in-out infinite 0.8s; }
+    .float-badge-3 { animation: floatSlow 5.8s ease-in-out infinite 1.6s; }
+
+    /* =====================================================================
+       INFINITE MARQUEE
+       ===================================================================== */
+    @keyframes marqueeLeft {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    @keyframes marqueeRight {
+      0% { transform: translateX(-50%); }
+      100% { transform: translateX(0); }
+    }
+    .marquee-track-left {
+      display: flex;
+      width: max-content;
+      animation: marqueeLeft 34s linear infinite;
+    }
+    .marquee-track-right {
+      display: flex;
+      width: max-content;
+      animation: marqueeRight 38s linear infinite;
+    }
+    .marquee-wrapper:hover .marquee-track-left,
+    .marquee-wrapper:hover .marquee-track-right {
+      animation-play-state: paused;
+    }
+
+    /* =====================================================================
+       AI SCANNER & BARCODE LASER ANIMATIONS
+       ===================================================================== */
+    @keyframes scanLaser {
+      0%, 100% { transform: translateY(0%); opacity: 0.85; }
+      50% { transform: translateY(580%); opacity: 1; }
+    }
+    .laser-line {
+      animation: scanLaser 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+    }
+
+    @keyframes aiBeam {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(220%); }
+    }
+    .ai-scanning-beam {
+      animation: aiBeam 1.1s ease-in-out infinite;
+    }
+
+    /* =====================================================================
+       PRECISION RULER SLIDER (INSPIRED BY PrecisionSliders.kt)
+       ===================================================================== */
+    .precision-track {
+      touch-action: pan-y;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .tick-marks {
+      background-image: repeating-linear-gradient(
+        to right,
+        currentColor 0px,
+        currentColor 1.5px,
+        transparent 1.5px,
+        transparent 10px
+      );
+    }
+
+    /* =====================================================================
+       DATA FLOW DASH ANIMATION
+       ===================================================================== */
+    @keyframes dashFlow {
+      to { stroke-dashoffset: -48; }
+    }
+    .flow-path {
+      stroke-dasharray: 8 8;
+      animation: dashFlow 1.6s linear infinite;
+    }
+
+    /* =====================================================================
+       FAQ ACCORDION SMOOTH TRANSITION
+       ===================================================================== */
+    .faq-content {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .faq-item[data-open="true"] .faq-content {
+      grid-template-rows: 1fr;
+    }
+    .faq-item[data-open="true"] .faq-chevron {
+      transform: rotate(180deg);
+    }
+
+    /* Top Scroll Progress Indicator */
+    #scroll-progress {
+      transform-origin: left center;
+      transform: scaleX(0);
+    }
+
+    /* Tabular numbers for live counters */
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(16, 185, 129, 0.5); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .aurora-orb, .marquee-track-left, .marquee-track-right, .float-badge-1, .float-badge-2, .float-badge-3, .laser-line {
+        animation: none !important;
+      }
+      .reveal {
+        opacity: 1 !important;
+        transform: none !important;
+        filter: none !important;
+      }
+    }
+  </style>
+</head>
+
+<body class="font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-300">
+  <!-- Scroll Progress Bar -->
+  <div class="fixed top-0 left-0 right-0 h-[2.5px] z-[100] pointer-events-none bg-transparent">
+    <div id="scroll-progress" class="h-full w-full bg-gradient-to-r from-emerald-400 via-teal-400 to-sky-400 shadow-[0_0_12px_rgba(52,211,153,0.85)]"></div>
+  </div>
+
+  <!-- Ambient Aurora Background Layers -->
+  <div class="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
+    <div class="aurora-orb orb-1 w-[34rem] h-[34rem] -top-28 -left-24 bg-emerald-500/35 dark:bg-emerald-500/30"></div>
+    <div class="aurora-orb orb-2 w-[30rem] h-[30rem] top-[24%] -right-28 bg-sky-500/25 dark:bg-cyan-500/25"></div>
+    <div class="aurora-orb orb-3 w-[28rem] h-[28rem] bottom-[-10%] left-[28%] bg-teal-400/25 dark:bg-emerald-600/20"></div>
+    <div class="absolute inset-0 bg-grid-pattern"></div>
+  </div>
+
+  <!-- =====================================================================
+       FLOATING LIQUID GLASS NAVIGATION BAR
+       ===================================================================== -->
+  <header class="fixed top-4 left-0 right-0 z-50 px-4 sm:px-6">
+    <nav class="max-w-6xl mx-auto liquid-glass-strong rounded-full px-3.5 sm:px-5 py-2.5 flex items-center justify-between gap-3">
+      <!-- Brand Logo -->
+      <a href="#top" class="flex items-center gap-2.5 group focus:outline-none">
+        <div class="relative w-9 h-9 rounded-2xl bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/30 group-hover:scale-105 transition-transform">
+          <!-- OpenFuel Custom Flame-Leaf-Ring Emblem -->
+          <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.5C12 2.5 6.5 8 6.5 13.2a5.5 5.5 0 0 0 11 0C17.5 8 12 2.5 12 2.5Z" fill="rgba(255,255,255,0.22)"/>
+            <path d="M12 9.5v6.5"/>
+            <path d="M9.5 13.5c.8.8 1.6 1 2.5 1s1.7-.2 2.5-1"/>
+          </svg>
+        </div>
+        <div class="flex flex-col leading-none">
+          <span class="font-display font-extrabold text-[1.05rem] tracking-tight">Open<span class="text-emerald-500 dark:text-emerald-400">Fuel</span></span>
+          <span class="text-[10px] font-mono uppercase tracking-widest text-slate-500 dark:text-slate-400">Open Source</span>
+        </div>
+      </a>
+
+      <!-- Desktop Links -->
+      <div class="hidden md:flex items-center gap-1 text-sm font-medium text-slate-600 dark:text-slate-300">
+        <a href="#demo" class="px-3.5 py-2 rounded-full hover:bg-slate-900/5 dark:hover:bg-white/10 hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors">Interaktive Demo</a>
+        <a href="#privacy" class="px-3.5 py-2 rounded-full hover:bg-slate-900/5 dark:hover:bg-white/10 hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors">Datenschutz &amp; BYOK</a>
+        <a href="#craft" class="px-3.5 py-2 rounded-full hover:bg-slate-900/5 dark:hover:bg-white/10 hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors">Liquid Glass</a>
+        <a href="#faq" class="px-3.5 py-2 rounded-full hover:bg-slate-900/5 dark:hover:bg-white/10 hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors">FAQ</a>
+      </div>
+
+      <!-- Right Actions: Theme Switcher + GitHub CTA + Mobile Burger -->
+      <div class="flex items-center gap-2">
+        <!-- Theme Toggle (Dark/Light Liquid Glass) -->
+        <button id="theme-toggle" type="button" aria-label="Theme wechseln" title="Dark / Light Liquid Glass umschalten"
+          class="w-10 h-10 rounded-full flex items-center justify-center border border-slate-900/10 dark:border-white/10 bg-white/50 dark:bg-white/5 hover:bg-white dark:hover:bg-white/15 text-slate-700 dark:text-slate-200 transition-all active:scale-95">
+          <!-- Sun Icon (shown in dark mode) -->
+          <svg id="icon-sun" class="w-4 h-4 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+          <!-- Moon Icon (shown in light mode) -->
+          <svg id="icon-moon" class="w-4 h-4 block dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+
+        <!-- GitHub Repo Button -->
+        <a href="https://github.com/mixxermannipro/OpenFuel" target="_blank" rel="noopener noreferrer"
+          class="magnetic-btn btn-fuel hidden sm:inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+
+        <!-- Mobile Menu Button -->
+        <button id="mobile-menu-btn" type="button" aria-label="Menü öffnen"
+          class="md:hidden w-10 h-10 rounded-full flex items-center justify-center border border-slate-900/10 dark:border-white/10 bg-white/50 dark:bg-white/5 text-slate-700 dark:text-slate-200">
+          <svg id="burger-open" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M4 7h16M4 12h16M4 17h16"/>
+          </svg>
+          <svg id="burger-close" class="w-5 h-5 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M6 6l12 12M18 6l-12 12"/>
+          </svg>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Mobile Liquid Glass Drawer -->
+    <div id="mobile-drawer" class="md:hidden max-w-6xl mx-auto mt-2.5 liquid-glass-strong rounded-3xl p-4 hidden flex-col gap-1.5 shadow-2xl">
+      <a href="#demo" class="mobile-nav-link px-4 py-3 rounded-2xl text-sm font-medium hover:bg-emerald-500/10 transition-colors">Interaktive Demo</a>
+      <a href="#privacy" class="mobile-nav-link px-4 py-3 rounded-2xl text-sm font-medium hover:bg-emerald-500/10 transition-colors">Datenschutz &amp; BYOK</a>
+      <a href="#craft" class="mobile-nav-link px-4 py-3 rounded-2xl text-sm font-medium hover:bg-emerald-500/10 transition-colors">Liquid Glass Design</a>
+      <a href="#faq" class="mobile-nav-link px-4 py-3 rounded-2xl text-sm font-medium hover:bg-emerald-500/10 transition-colors">FAQ</a>
+      <a href="https://github.com/mixxermannipro/OpenFuel" target="_blank" rel="noopener noreferrer"
+        class="mt-2 btn-fuel rounded-2xl px-4 py-3 text-center text-sm font-semibold flex items-center justify-center gap-2">
+        <span>Auf GitHub ansehen</span>
+        <span aria-hidden="true">→</span>
+      </a>
+    </div>
+  </header>
+
+  <main id="top" class="relative z-10">
+    <!-- =====================================================================
+         HERO SECTION — KINETIC TYPOGRAPHY + LIVE 3D INTERACTIVE OPENFUEL PHONE
+         ===================================================================== -->
+    <section class="pt-28 sm:pt-36 pb-16 sm:pb-24 px-4 sm:px-6">
+      <div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+
+        <!-- Hero Left Copy -->
+        <div class="lg:col-span-6 text-center lg:text-left">
+          <!-- Open Source Status Pill -->
+          <div class="reveal inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full liquid-glass text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 mb-7">
+            <span class="relative flex h-2.5 w-2.5">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+            </span>
+            <span>Open Source für Android</span>
+            <span class="text-slate-400 dark:text-slate-500">•</span>
+            <span class="font-mono text-emerald-600 dark:text-emerald-400">MIT Lizenz</span>
+          </div>
+
+          <h1 class="reveal reveal-delay-1 font-display font-extrabold text-4xl sm:text-5xl lg:text-[3.55rem] leading-[1.06] tracking-tight mb-6">
+            Ernährung tracken.<br />
+            <span class="text-gradient-fuel">Flüssig. Privat.</span><br />
+            100% Open Source.
+          </h1>
+
+          <p class="reveal reveal-delay-2 text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl mx-auto lg:mx-0 mb-8">
+            <strong class="text-slate-900 dark:text-white font-semibold">OpenFuel</strong> vereint eine seidenweiche <span class="text-emerald-600 dark:text-emerald-400 font-medium">120Hz Liquid-Glass-Oberfläche</span> mit KI-Mahlzeitenschätzung (BYOK), Offline-Barcode-Scanner, Mikronährstoffen und Health Connect — komplett ohne Abo, ohne Werbung und ohne Cloud-Zwang.
+          </p>
+
+          <!-- Magnetic CTA Group -->
+          <div class="reveal reveal-delay-3 flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3.5 mb-9">
+            <a href="https://github.com/mixxermannipro/OpenFuel" target="_blank" rel="noopener noreferrer"
+              class="magnetic-btn btn-fuel w-full sm:w-auto px-7 py-4 rounded-2xl font-display font-bold text-base inline-flex items-center justify-center gap-2.5">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+              </svg>
+              <span>Repository ansehen</span>
+            </a>
+
+            <a href="#demo"
+              class="magnetic-btn liquid-glass w-full sm:w-auto px-6 py-4 rounded-2xl font-display font-semibold text-base inline-flex items-center justify-center gap-2 hover:border-emerald-400/50 transition-all">
+              <span>Live-Features testen</span>
+              <svg class="w-4 h-4 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 5v14M19 12l-7 7-7-7"/>
+              </svg>
+            </a>
+          </div>
+
+          <!-- Micro Trust Chips -->
+          <div class="reveal reveal-delay-4 flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+              Kein Account nötig
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
+              Eigener KI-Key (BYOK)
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+              Offline DE-Produktkatalog
+            </span>
+          </div>
+        </div>
+
+        <!-- Hero Right: Interactive 3D-Tilt OpenFuel Android App Simulation -->
+        <div class="lg:col-span-6 flex justify-center relative phone-stage py-4">
+          <!-- Floating Liquid Glass Telemetry Pills (Desktop) -->
+          <div class="hidden sm:flex float-badge-1 absolute -left-2 lg:-left-6 top-12 z-20 liquid-glass-strong rounded-2xl px-3.5 py-2.5 items-center gap-2.5 shadow-xl">
+            <div class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            </div>
+            <div class="text-left leading-tight">
+              <div class="text-xs font-bold font-display">120 Hz Fluid</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">Jetpack Compose</div>
+            </div>
+          </div>
+
+          <div class="hidden sm:flex float-badge-2 absolute -right-2 lg:-right-5 top-28 z-20 liquid-glass-strong rounded-2xl px-3.5 py-2.5 items-center gap-2.5 shadow-xl">
+            <div class="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <div class="text-left leading-tight">
+              <div class="text-xs font-bold font-display">AES Key Vault</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">100% Lokal (Room)</div>
+            </div>
+          </div>
+
+          <div class="hidden sm:flex float-badge-3 absolute -left-1 lg:-left-4 bottom-16 z-20 liquid-glass-strong rounded-2xl px-3.5 py-2.5 items-center gap-2.5 shadow-xl">
+            <div class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-400">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>
+            </div>
+            <div class="text-left leading-tight">
+              <div class="text-xs font-bold font-display">Offline Scan</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">Open Food Facts + DE</div>
+            </div>
+          </div>
+
+          <!-- 3D Android Phone Mockup -->
+          <div id="hero-phone" class="phone-chassis relative w-[312px] sm:w-[340px] rounded-[46px] p-[10px] bg-gradient-to-b from-slate-700/80 via-slate-900 to-slate-800 shadow-[0_40px_90px_-20px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.16)]">
+            <!-- Inner Glass Screen -->
+            <div class="relative rounded-[37px] overflow-hidden bg-[#080D16] text-white h-[628px] flex flex-col border border-white/10">
+              <!-- Dynamic Reflection Glare -->
+              <div id="phone-glare" class="phone-glare absolute inset-0 z-30"></div>
+
+              <!-- Ambient App Glow Inside Screen -->
+              <div class="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-emerald-500/25 blur-3xl pointer-events-none"></div>
+              <div class="absolute bottom-12 -left-16 w-44 h-44 rounded-full bg-sky-500/20 blur-3xl pointer-events-none"></div>
+
+              <!-- Android Status Bar & Punch-Hole Camera -->
+              <div class="relative z-20 flex items-center justify-between px-6 pt-3 pb-2 text-[11px] font-medium text-slate-300">
+                <span class="font-mono">12:08</span>
+                <div class="w-3.5 h-3.5 rounded-full bg-black ring-1 ring-white/15"></div>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] text-emerald-400 font-mono">120Hz</span>
+                  <div class="w-5 h-2.5 rounded-sm border border-slate-400/70 p-[1.5px] flex items-center">
+                    <div class="w-full h-full bg-emerald-400 rounded-[1px]"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Interactive App Screen Container -->
+              <div class="relative z-10 flex-1 px-4 pt-1 pb-20 overflow-y-auto no-scrollbar">
+
+                <!-- TAB 1: HEUTE (TodayScreen.kt) -->
+                <div id="phone-tab-today" class="phone-screen space-y-3.5">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <p class="text-[11px] uppercase tracking-wider text-slate-400 font-medium">Heute • Samstag</p>
+                      <h2 class="font-display font-bold text-lg tracking-tight">Tagesübersicht</h2>
+                    </div>
+                    <button id="phone-quick-add" type="button" title="Snack hinzufügen (+185 kcal)"
+                      class="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-300 text-[11px] font-semibold transition-all active:scale-95 flex items-center gap-1">
+                      <span>+ Snack</span>
+                    </button>
+                  </div>
+
+                  <!-- Liquid Glass Calorie Ring Card -->
+                  <div class="rounded-3xl p-4 bg-white/[0.06] backdrop-blur-xl border border-white/10 border-t-white/20 shadow-lg">
+                    <div class="flex items-center gap-4">
+                      <!-- SVG Progress Ring -->
+                      <div class="relative w-24 h-24 shrink-0">
+                        <svg class="w-full h-full -rotate-90" viewBox="0 0 100 100">
+                          <circle cx="50" cy="50" r="41" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="8.5" />
+                          <circle id="phone-kcal-ring" cx="50" cy="50" r="41" fill="none" stroke="url(#ringGrad)" stroke-width="8.5"
+                            stroke-linecap="round" stroke-dasharray="257.6" stroke-dashoffset="74"
+                            style="transition: stroke-dashoffset 0.7s cubic-bezier(0.22, 1, 0.36, 1);" />
+                          <defs>
+                            <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                              <stop offset="0%" stop-color="#34D399" />
+                              <stop offset="100%" stop-color="#38BDF8" />
+                            </linearGradient>
+                          </defs>
+                        </svg>
+                        <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
+                          <span id="phone-kcal-val" class="font-display font-extrabold text-lg leading-none tabular-nums">1.640</span>
+                          <span class="text-[10px] text-slate-400 mt-0.5">/ 2.300 kcal</span>
+                        </div>
+                      </div>
+
+                      <!-- Macros Mini Bars -->
+                      <div class="flex-1 space-y-2.5">
+                        <div>
+                          <div class="flex justify-between text-[11px] mb-1">
+                            <span class="text-sky-300 font-medium">Protein</span>
+                            <span id="phone-p-val" class="font-mono text-slate-300 tabular-nums">132 / 160g</span>
+                          </div>
+                          <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div id="phone-p-bar" class="h-full rounded-full bg-sky-400 transition-all duration-500" style="width: 82%"></div>
+                          </div>
+                        </div>
+                        <div>
+                          <div class="flex justify-between text-[11px] mb-1">
+                            <span class="text-amber-300 font-medium">Kohlenhydrate</span>
+                            <span id="phone-c-val" class="font-mono text-slate-300 tabular-nums">168 / 245g</span>
+                          </div>
+                          <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div id="phone-c-bar" class="h-full rounded-full bg-amber-400 transition-all duration-500" style="width: 68%"></div>
+                          </div>
+                        </div>
+                        <div>
+                          <div class="flex justify-between text-[11px] mb-1">
+                            <span class="text-rose-300 font-medium">Fett</span>
+                            <span id="phone-f-val" class="font-mono text-slate-300 tabular-nums">46 / 70g</span>
+                          </div>
+                          <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div id="phone-f-bar" class="h-full rounded-full bg-rose-400 transition-all duration-500" style="width: 65%"></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Meal Cards -->
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between px-1">
+                      <span class="text-xs font-semibold text-slate-300">Mahlzeiten</span>
+                      <span id="phone-remaining" class="text-[11px] font-mono text-emerald-400 tabular-nums">660 kcal übrig</span>
+                    </div>
+
+                    <div id="phone-meals-list" class="space-y-2">
+                      <div class="rounded-2xl p-3 bg-white/[0.045] border border-white/10 flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                          <span class="w-8 h-8 rounded-xl bg-amber-500/15 flex items-center justify-center text-sm">🥣</span>
+                          <div>
+                            <div class="text-xs font-semibold">Skyr-Porridge &amp; Beeren</div>
+                            <div class="text-[10px] text-slate-400">Frühstück • 38g P · 58g KH</div>
+                          </div>
+                        </div>
+                        <span class="font-mono text-xs font-bold text-emerald-300">495</span>
+                      </div>
+
+                      <div class="rounded-2xl p-3 bg-white/[0.045] border border-white/10 flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                          <span class="w-8 h-8 rounded-xl bg-emerald-500/15 flex items-center justify-center text-sm">🥗</span>
+                          <div>
+                            <div class="text-xs font-semibold">Lachs-Quinoa Bowl</div>
+                            <div class="text-[10px] text-slate-400">Mittag • KI-geschätzt</div>
+                          </div>
+                        </div>
+                        <span class="font-mono text-xs font-bold text-emerald-300">760</span>
+                      </div>
+
+                      <div class="rounded-2xl p-3 bg-white/[0.045] border border-white/10 flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                          <span class="w-8 h-8 rounded-xl bg-sky-500/15 flex items-center justify-center text-sm">🥤</span>
+                          <div>
+                            <div class="text-xs font-semibold">Whey Shake &amp; Banane</div>
+                            <div class="text-[10px] text-slate-400">Post-Workout • Barcode</div>
+                          </div>
+                        </div>
+                        <span class="font-mono text-xs font-bold text-emerald-300">385</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- TAB 2: KI-SCAN (AiEstimationSheet.kt) -->
+                <div id="phone-tab-ai" class="phone-screen hidden space-y-3.5">
+                  <div>
+                    <p class="text-[11px] uppercase tracking-wider text-emerald-400 font-mono">BYOK KI-Engine</p>
+                    <h2 class="font-display font-bold text-lg tracking-tight">Mahlzeit schätzen</h2>
+                  </div>
+
+                  <div class="rounded-3xl p-4 bg-gradient-to-br from-emerald-500/15 via-white/[0.05] to-sky-500/10 border border-emerald-400/25 relative overflow-hidden">
+                    <div class="flex items-center justify-between mb-3">
+                      <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-medium">Foto / Text Analyse</span>
+                      <span class="text-[10px] font-mono text-slate-400">Direkt via API Key</span>
+                    </div>
+                    <p class="text-xs text-slate-200 leading-relaxed bg-black/30 rounded-2xl p-3 border border-white/10">
+                      „250g Hähnchenbrust gegrillt, 180g Basmatireis, Brokkoli und 1 EL Olivenöl“
+                    </p>
+                    <div class="mt-3 grid grid-cols-4 gap-1.5 text-center">
+                      <div class="rounded-xl bg-white/[0.06] p-2">
+                        <div class="font-mono font-bold text-xs text-emerald-300">685</div>
+                        <div class="text-[9px] text-slate-400">kcal</div>
+                      </div>
+                      <div class="rounded-xl bg-white/[0.06] p-2">
+                        <div class="font-mono font-bold text-xs text-sky-300">62g</div>
+                        <div class="text-[9px] text-slate-400">Protein</div>
+                      </div>
+                      <div class="rounded-xl bg-white/[0.06] p-2">
+                        <div class="font-mono font-bold text-xs text-amber-300">58g</div>
+                        <div class="text-[9px] text-slate-400">Carbs</div>
+                      </div>
+                      <div class="rounded-xl bg-white/[0.06] p-2">
+                        <div class="font-mono font-bold text-xs text-rose-300">19g</div>
+                        <div class="text-[9px] text-slate-400">Fett</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="rounded-2xl p-3.5 bg-white/[0.045] border border-white/10 space-y-2">
+                    <div class="text-xs font-semibold flex items-center gap-2">
+                      <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                      Erkannte Mikronährstoffe
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+                      <div class="flex justify-between bg-white/[0.04] rounded-xl px-2.5 py-1.5">
+                        <span>Ballaststoffe</span><span class="font-mono text-emerald-300">6,4g</span>
+                      </div>
+                      <div class="flex justify-between bg-white/[0.04] rounded-xl px-2.5 py-1.5">
+                        <span>Vitamin C</span><span class="font-mono text-amber-300">89mg</span>
+                      </div>
+                      <div class="flex justify-between bg-white/[0.04] rounded-xl px-2.5 py-1.5">
+                        <span>Kalium</span><span class="font-mono text-sky-300">940mg</span>
+                      </div>
+                      <div class="flex justify-between bg-white/[0.04] rounded-xl px-2.5 py-1.5">
+                        <span>Eisen</span><span class="font-mono text-rose-300">3,2mg</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- TAB 3: VERLAUF (HistoryScreen.kt) -->
+                <div id="phone-tab-history" class="phone-screen hidden space-y-3.5">
+                  <div>
+                    <p class="text-[11px] uppercase tracking-wider text-sky-400 font-mono">7-Tage Trend</p>
+                    <h2 class="font-display font-bold text-lg tracking-tight">Verlauf &amp; Analyse</h2>
+                  </div>
+
+                  <div class="rounded-3xl p-4 bg-white/[0.05] border border-white/10">
+                    <div class="flex items-center justify-between mb-3">
+                      <span class="text-xs text-slate-300 font-medium">Ø 2.185 kcal / Tag</span>
+                      <span class="text-[11px] font-mono text-emerald-400">-115 Ziel</span>
+                    </div>
+                    <div class="h-36 flex items-end justify-between gap-2 pt-4">
+                      <div class="flex-1 flex flex-col items-center gap-1.5">
+                        <div class="w-full rounded-t-lg bg-emerald-400/75" style="height: 78%"></div>
+                        <span class="text-[10px] text-slate-400">Mo</span>
+                      </div>
+                      <div class="flex-1 flex flex-col items-center gap-1.5">
+                        <div class="w-full rounded-t-lg bg-emerald-400/90" style="height: 88%"></div>
+                        <span class="text-[10px] text-slate-400">Di</span>
+                      </div>
+                      <div class="flex-1 flex flex-col items-center gap-1.5">
+                        <div class="w-full rounded-t-lg bg-sky-400/80" style="height: 72%"></div>
+                        <span class="text-[10px] text-slate-400">Mi</span>
+                      </div>
+                      <div class="flex-1 flex flex-col items-center gap-1.5">
+                        <div class="w-full rounded-t-lg bg-emerald-400" style="height: 92%"></div>
+                        <span class="text-[10px] text-slate-400">Do</span>
+                      </div>
+                      <div class="flex-1 flex flex-col items-center gap-1.5">
+                        <div class="w-full rounded-t-lg bg-amber-400/85" style="height: 98%"></div>
+                        <span class="text-[10px] text-slate-400">Fr</span>
+                      </div>
+                      <div class="flex-1 flex flex-col items-center gap-1.5">
+                        <div class="w-full rounded-t-lg bg-gradient-to-t from-emerald-500 to-cyan-300" style="height: 68%"></div>
+                        <span class="text-[10px] text-white font-bold">Sa</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="rounded-2xl p-3.5 bg-white/[0.045] border border-white/10 flex items-center justify-between">
+                    <div>
+                      <div class="text-xs font-semibold">Health Connect Sync</div>
+                      <div class="text-[10px] text-slate-400">Aktivitätskalorien &amp; Gewicht aktiv</div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-mono">Verbunden</span>
+                  </div>
+                </div>
+
+                <!-- TAB 4: REZEPTE (RecipesScreen.kt) -->
+                <div id="phone-tab-recipes" class="phone-screen hidden space-y-3.5">
+                  <div>
+                    <p class="text-[11px] uppercase tracking-wider text-amber-400 font-mono">Eigene Küche</p>
+                    <h2 class="font-display font-bold text-lg tracking-tight">Gespeicherte Rezepte</h2>
+                  </div>
+
+                  <div class="space-y-2.5">
+                    <div class="rounded-2xl p-3.5 bg-white/[0.05] border border-white/10">
+                      <div class="flex justify-between items-start">
+                        <div>
+                          <div class="text-xs font-bold">High-Protein Baked Oats</div>
+                          <div class="text-[10px] text-slate-400 mt-0.5">5 Zutaten • 1 Portion</div>
+                        </div>
+                        <span class="text-xs font-mono font-bold text-emerald-300">510 kcal</span>
+                      </div>
+                      <div class="mt-2.5 flex gap-2 text-[10px] font-mono">
+                        <span class="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300">42g P</span>
+                        <span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300">54g KH</span>
+                        <span class="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300">12g F</span>
+                      </div>
+                    </div>
+
+                    <div class="rounded-2xl p-3.5 bg-white/[0.05] border border-white/10">
+                      <div class="flex justify-between items-start">
+                        <div>
+                          <div class="text-xs font-bold">Mediterrane Linsen-Pasta</div>
+                          <div class="text-[10px] text-slate-400 mt-0.5">7 Zutaten • 2 Portionen</div>
+                        </div>
+                        <span class="text-xs font-mono font-bold text-emerald-300">640 kcal</span>
+                      </div>
+                      <div class="mt-2.5 flex gap-2 text-[10px] font-mono">
+                        <span class="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300">34g P</span>
+                        <span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300">78g KH</span>
+                        <span class="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300">16g F</span>
+                      </div>
+                    </div>
+
+                    <div class="rounded-2xl p-3.5 bg-white/[0.05] border border-white/10">
+                      <div class="flex justify-between items-start">
+                        <div>
+                          <div class="text-xs font-bold">Grüner Recovery Smoothie</div>
+                          <div class="text-[10px] text-slate-400 mt-0.5">4 Zutaten • 1 Portion</div>
+                        </div>
+                        <span class="text-xs font-mono font-bold text-emerald-300">290 kcal</span>
+                      </div>
+                      <div class="mt-2.5 flex gap-2 text-[10px] font-mono">
+                        <span class="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300">28g P</span>
+                        <span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300">31g KH</span>
+                        <span class="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300">5g F</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Authentic Floating LiquidGlassNavBar.kt inside Phone -->
+              <div class="absolute bottom-3 left-3 right-3 z-20">
+                <div class="rounded-full px-2 py-1.5 bg-slate-900/75 backdrop-blur-2xl border border-white/15 border-t-white/25 shadow-2xl grid grid-cols-4 gap-1">
+                  <button type="button" data-phone-tab="today" class="phone-nav-btn py-2 rounded-full text-[10px] font-semibold flex flex-col items-center gap-0.5 bg-emerald-500/25 text-emerald-300 transition-all">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                    <span>Heute</span>
+                  </button>
+                  <button type="button" data-phone-tab="ai" class="phone-nav-btn py-2 rounded-full text-[10px] font-semibold flex flex-col items-center gap-0.5 text-slate-400 hover:text-white transition-all">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg>
+                    <span>KI-Scan</span>
+                  </button>
+                  <button type="button" data-phone-tab="history" class="phone-nav-btn py-2 rounded-full text-[10px] font-semibold flex flex-col items-center gap-0.5 text-slate-400 hover:text-white transition-all">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 5-6"/></svg>
+                    <span>Verlauf</span>
+                  </button>
+                  <button type="button" data-phone-tab="recipes" class="phone-nav-btn py-2 rounded-full text-[10px] font-semibold flex flex-col items-center gap-0.5 text-slate-400 hover:text-white transition-all">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+                    <span>Rezepte</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         DUAL KINETIC MARQUEE — TECH & FEATURE RIBBON
+         ===================================================================== -->
+    <section class="py-6 border-y border-slate-900/5 dark:border-white/[0.06] bg-white/30 dark:bg-white/[0.015] backdrop-blur-md overflow-hidden marquee-wrapper">
+      <div class="marquee-track-left gap-4 items-center">
+        <!-- Set 1 -->
+        <div class="flex items-center gap-4 pr-4">
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-emerald-400">✦</span> Liquid Glass UI</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-sky-400">⚡</span> 120 Hz Jetpack Compose</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-amber-400">📷</span> Barcode-Scanner + Open Food Facts</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-emerald-400">🇩🇪</span> Offline DE-Produktkatalog</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-rose-400">🤖</span> BYOK KI-Mahlzeitenschätzung</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-sky-400">❤️</span> Health Connect Sync</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-teal-400">🎚️</span> Precision Sliders &amp; Haptic Engine</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-emerald-400">🔒</span> Lokale Room DB &amp; JSON Backups</span>
+        </div>
+        <!-- Set 2 (Seamless Loop Duplicate) -->
+        <div class="flex items-center gap-4 pr-4" aria-hidden="true">
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-emerald-400">✦</span> Liquid Glass UI</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-sky-400">⚡</span> 120 Hz Jetpack Compose</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-amber-400">📷</span> Barcode-Scanner + Open Food Facts</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-emerald-400">🇩🇪</span> Offline DE-Produktkatalog</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-rose-400">🤖</span> BYOK KI-Mahlzeitenschätzung</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-sky-400">❤️</span> Health Connect Sync</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-teal-400">🎚️</span> Precision Sliders &amp; Haptic Engine</span>
+          <span class="px-4 py-2 rounded-full liquid-glass text-xs sm:text-sm font-medium inline-flex items-center gap-2"><span class="text-emerald-400">🔒</span> Lokale Room DB &amp; JSON Backups</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         BOLD METRICS ROW (ANIMATED COUNTERS ON SCROLL)
+         ===================================================================== -->
+    <section class="py-16 sm:py-20 px-4 sm:px-6">
+      <div class="max-w-6xl mx-auto grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        <div class="reveal liquid-glass spotlight-card rounded-3xl p-6 sm:p-7">
+          <div class="font-display font-extrabold text-3xl sm:text-4xl text-emerald-500 dark:text-emerald-400 tabular-nums">
+            <span class="counter" data-target="0">0</span> €
+          </div>
+          <div class="mt-2 font-display font-semibold text-sm sm:text-base">Für immer kostenlos</div>
+          <p class="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">Keine Abos, keine Paywalls, keine versteckten Pro-Sperren.</p>
+        </div>
+
+        <div class="reveal reveal-delay-1 liquid-glass spotlight-card rounded-3xl p-6 sm:p-7">
+          <div class="font-display font-extrabold text-3xl sm:text-4xl text-sky-500 dark:text-sky-400 tabular-nums">
+            <span class="counter" data-target="100">0</span> %
+          </div>
+          <div class="mt-2 font-display font-semibold text-sm sm:text-base">Local-First Privacy</div>
+          <p class="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">Deine Daten bleiben lokal in deiner Room-Datenbank.</p>
+        </div>
+
+        <div class="reveal reveal-delay-2 liquid-glass spotlight-card rounded-3xl p-6 sm:p-7">
+          <div class="font-display font-extrabold text-3xl sm:text-4xl text-amber-500 dark:text-amber-400 tabular-nums">
+            <span class="counter" data-target="120">0</span> Hz
+          </div>
+          <div class="mt-2 font-display font-semibold text-sm sm:text-base">Butterweiche UI</div>
+          <p class="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">Native Kotlin &amp; Compose Engine mit Haptic-Feedback.</p>
+        </div>
+
+        <div class="reveal reveal-delay-3 liquid-glass spotlight-card rounded-3xl p-6 sm:p-7">
+          <div class="font-display font-extrabold text-3xl sm:text-4xl text-rose-500 dark:text-rose-400 tabular-nums">
+            <span class="counter" data-target="6">0</span>
+          </div>
+          <div class="mt-2 font-display font-semibold text-sm sm:text-base">Sprachen nativ</div>
+          <p class="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">Deutsch, Englisch, Spanisch, Französisch, Italienisch, Türkisch.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         INTERACTIVE BENTO SHOWCASE (PLAYABLE LIVE WIDGETS)
+         ===================================================================== -->
+    <section id="demo" class="py-14 sm:py-24 px-4 sm:px-6">
+      <div class="max-w-6xl mx-auto">
+        <!-- Section Header -->
+        <div class="reveal max-w-2xl mx-auto text-center mb-14">
+          <span class="inline-block px-3.5 py-1 rounded-full text-xs font-mono uppercase tracking-widest bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 mb-4">
+            Interaktive Vorschau
+          </span>
+          <h2 class="font-display font-extrabold text-3xl sm:text-5xl tracking-tight mb-4">
+            Erlebe die Features <span class="text-gradient-fuel">direkt im Browser</span>
+          </h2>
+          <p class="text-slate-600 dark:text-slate-400 text-base sm:text-lg">
+            Keine leeren Marketing-Versprechen: Teste die KI-Schätzung, ziehe am Precision Slider oder probiere das Homescreen-Widget direkt hier aus.
+          </p>
+        </div>
+
+        <!-- Bento Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+          <!-- BENTO 1 (7 Cols): LIVE KI-MAHLZEITENSCHÄTZUNG -->
+          <div class="reveal lg:col-span-7 liquid-glass spotlight-card rounded-[32px] p-6 sm:p-8 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-3 mb-4">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-emerald-600 dark:text-emerald-300 text-xs font-semibold">
+                  <span>✦</span> AiEstimationSheet.kt
+                </div>
+                <span class="text-xs font-mono text-slate-500 dark:text-slate-400">BYOK • Foto &amp; Text</span>
+              </div>
+
+              <h3 class="font-display font-bold text-2xl sm:text-[1.65rem] mb-2">KI-Mahlzeitenschätzung in Sekunden</h3>
+              <p class="text-sm text-slate-600 dark:text-slate-400 mb-5">
+                Beschreibe dein Essen oder mache ein Foto. Wähle ein Beispiel oder tippe eine eigene Mahlzeit ein, um die Live-Analyse zu testen:
+              </p>
+
+              <!-- Interactive Preset Pills -->
+              <div class="flex flex-wrap gap-2 mb-4">
+                <button type="button" data-ai-preset="bowl" class="ai-preset-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 transition-all hover:scale-[1.02]">
+                  🥑 Lachs-Avocado Bowl
+                </button>
+                <button type="button" data-ai-preset="oats" class="ai-preset-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 border border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-slate-300 transition-all hover:scale-[1.02]">
+                  🥣 Protein-Porridge
+                </button>
+                <button type="button" data-ai-preset="doener" class="ai-preset-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 border border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-slate-300 transition-all hover:scale-[1.02]">
+                  🥙 Hähnchen-Döner Teller
+                </button>
+              </div>
+
+              <!-- Interactive Input Bar -->
+              <div class="flex gap-2 mb-5">
+                <input id="ai-demo-input" type="text" value="Lachsfilet 180g mit Sushireis, halbe Avocado, Edamame & Sesam"
+                  aria-label="Mahlzeit beschreiben"
+                  class="flex-1 min-w-0 rounded-2xl px-4 py-3 text-sm bg-white/70 dark:bg-black/35 border border-slate-900/10 dark:border-white/10 focus:outline-none focus:border-emerald-400 transition-colors" />
+                <button id="ai-demo-run" type="button"
+                  class="btn-fuel shrink-0 px-4 sm:px-5 py-3 rounded-2xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5">
+                  <span>Analysieren</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Live Analysis Result Surface -->
+            <div id="ai-result-box" class="relative overflow-hidden rounded-2xl p-4 sm:p-5 bg-white/60 dark:bg-black/35 border border-slate-900/10 dark:border-white/10">
+              <!-- Scanning Beam Overlay -->
+              <div id="ai-beam" class="hidden absolute inset-0 pointer-events-none z-10 overflow-hidden">
+                <div class="ai-scanning-beam w-1/2 h-full bg-gradient-to-r from-transparent via-emerald-400/25 to-transparent"></div>
+              </div>
+
+              <div class="flex items-center justify-between mb-3">
+                <span id="ai-status-text" class="text-xs font-mono text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                  Konfidenz: 96% • Nährwerte berechnet
+                </span>
+                <span id="ai-micro-tag" class="text-[11px] font-mono text-slate-500 dark:text-slate-400">Omega-3 reich · 9g Ballaststoffe</span>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="rounded-xl p-3 bg-emerald-500/10 border border-emerald-500/20">
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400">Kalorien</div>
+                  <div id="ai-kcal" class="font-display font-extrabold text-2xl text-emerald-600 dark:text-emerald-400 tabular-nums">745</div>
+                  <div class="text-[10px] font-mono text-slate-500">kcal</div>
+                </div>
+                <div class="rounded-xl p-3 bg-sky-500/10 border border-sky-500/20">
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400">Protein</div>
+                  <div id="ai-protein" class="font-display font-extrabold text-2xl text-sky-600 dark:text-sky-400 tabular-nums">49g</div>
+                  <div class="text-[10px] font-mono text-slate-500">26% Energie</div>
+                </div>
+                <div class="rounded-xl p-3 bg-amber-500/10 border border-amber-500/20">
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400">Carbs</div>
+                  <div id="ai-carbs" class="font-display font-extrabold text-2xl text-amber-600 dark:text-amber-400 tabular-nums">64g</div>
+                  <div class="text-[10px] font-mono text-slate-500">35% Energie</div>
+                </div>
+                <div class="rounded-xl p-3 bg-rose-500/10 border border-rose-500/20">
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400">Fett</div>
+                  <div id="ai-fat" class="font-display font-extrabold text-2xl text-rose-600 dark:text-rose-400 tabular-nums">31g</div>
+                  <div class="text-[10px] font-mono text-slate-500">39% Energie</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BENTO 2 (5 Cols): INTERACTIVE PRECISION SLIDER (PrecisionSliders.kt) -->
+          <div class="reveal reveal-delay-1 lg:col-span-5 liquid-glass spotlight-card rounded-[32px] p-6 sm:p-8 flex flex-col justify-between">
+            <div>
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/12 border border-sky-500/25 text-sky-600 dark:text-sky-300 text-xs font-semibold mb-4">
+                <span>🎚️</span> PrecisionSliders.kt
+              </div>
+              <h3 class="font-display font-bold text-2xl mb-2">Taktile Präzisions-Regler</h3>
+              <p class="text-sm text-slate-600 dark:text-slate-400 mb-6">
+                Statt nerviger Tastatur-Eingaben gleitest du mit Haptic-Feedback auf das Gramm genau durch deine Portionen. <strong class="text-slate-800 dark:text-slate-200">Zieh den Regler!</strong>
+              </p>
+            </div>
+
+            <!-- Interactive Tactile Ruler Card -->
+            <div class="rounded-2xl p-5 bg-white/60 dark:bg-black/35 border border-slate-900/10 dark:border-white/10">
+              <div class="flex items-baseline justify-between mb-1">
+                <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Kölln Bio Haferflocken</span>
+                <span class="font-mono text-xs text-emerald-500 dark:text-emerald-400 font-semibold tabular-nums" id="slider-kcal">372 kcal</span>
+              </div>
+
+              <div class="text-center my-3">
+                <span id="slider-grams" class="font-display font-extrabold text-4xl tracking-tight tabular-nums">100</span>
+                <span class="text-sm font-mono text-slate-500 ml-1">Gramm</span>
+              </div>
+
+              <!-- Custom Precision Scale Slider -->
+              <div class="relative pt-2 pb-1">
+                <div class="tick-marks h-6 w-full text-slate-400/50 dark:text-slate-500/50 rounded-lg pointer-events-none"></div>
+                <input id="precision-range" type="range" min="20" max="300" step="5" value="100"
+                  aria-label="Portionsgröße in Gramm"
+                  class="precision-track absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-20" />
+                <!-- Visual Center Fill & Thumb -->
+                <div class="relative h-2 rounded-full bg-slate-900/10 dark:bg-white/10 mt-1 overflow-hidden">
+                  <div id="precision-fill" class="h-full bg-gradient-to-r from-emerald-400 to-sky-400 rounded-full" style="width: 28.5%"></div>
+                </div>
+                <div id="precision-thumb" class="pointer-events-none absolute top-1 w-1 h-8 rounded-full bg-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.9)] -translate-x-1/2" style="left: 28.5%"></div>
+              </div>
+
+              <!-- Dynamic Live Macros from Slider -->
+              <div class="grid grid-cols-3 gap-2 mt-5 text-center text-xs">
+                <div class="rounded-xl py-2 bg-sky-500/10">
+                  <div class="text-[10px] text-slate-500 dark:text-slate-400">Protein</div>
+                  <div id="slider-p" class="font-mono font-bold text-sky-600 dark:text-sky-300 tabular-nums">13.5g</div>
+                </div>
+                <div class="rounded-xl py-2 bg-amber-500/10">
+                  <div class="text-[10px] text-slate-500 dark:text-slate-400">Carbs</div>
+                  <div id="slider-c" class="font-mono font-bold text-amber-600 dark:text-amber-300 tabular-nums">58.7g</div>
+                </div>
+                <div class="rounded-xl py-2 bg-rose-500/10">
+                  <div class="text-[10px] text-slate-500 dark:text-slate-400">Fett</div>
+                  <div id="slider-f" class="font-mono font-bold text-rose-600 dark:text-rose-300 tabular-nums">7.0g</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BENTO 3 (4 Cols): BARCODE SCANNER + OFFLINE GERMAN CATALOG -->
+          <div class="reveal lg:col-span-4 liquid-glass spotlight-card rounded-[32px] p-6 sm:p-7 flex flex-col justify-between">
+            <div>
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/12 border border-amber-500/25 text-amber-600 dark:text-amber-300 text-xs font-semibold mb-4">
+                <span>📷</span> BarcodeCameraOverlay.kt
+              </div>
+              <h3 class="font-display font-bold text-xl sm:text-2xl mb-2">Sofort-Scan. Auch ohne Netz.</h3>
+              <p class="text-sm text-slate-600 dark:text-slate-400 mb-5">
+                Integrierter deutscher Produktkatalog (<code class="text-xs font-mono text-emerald-500">german_products.json</code>) plus direkte Open Food Facts Anbindung.
+              </p>
+            </div>
+
+            <!-- Live Animated Barcode Viewfinder -->
+            <div class="rounded-2xl p-4 bg-[#080E18] text-white border border-white/10 relative overflow-hidden">
+              <div class="relative h-28 rounded-xl border border-white/10 bg-black/50 flex items-center justify-center overflow-hidden">
+                <!-- Viewfinder Corners -->
+                <div class="absolute top-2.5 left-2.5 w-4 h-4 border-t-2 border-l-2 border-emerald-400 rounded-tl-sm"></div>
+                <div class="absolute top-2.5 right-2.5 w-4 h-4 border-t-2 border-r-2 border-emerald-400 rounded-tr-sm"></div>
+                <div class="absolute bottom-2.5 left-2.5 w-4 h-4 border-b-2 border-l-2 border-emerald-400 rounded-bl-sm"></div>
+                <div class="absolute bottom-2.5 right-2.5 w-4 h-4 border-b-2 border-r-2 border-emerald-400 rounded-br-sm"></div>
+
+                <!-- SVG Barcode -->
+                <svg class="w-40 h-14 text-white/85" viewBox="0 0 180 60" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="6" width="3" height="44"/><rect x="12" y="6" width="2" height="44"/><rect x="18" y="6" width="5" height="44"/>
+                  <rect x="27" y="6" width="2" height="44"/><rect x="33" y="6" width="4" height="44"/><rect x="41" y="6" width="6" height="44"/>
+                  <rect x="51" y="6" width="2" height="44"/><rect x="57" y="6" width="3" height="44"/><rect x="64" y="6" width="5" height="44"/>
+                  <rect x="73" y="6" width="2" height="44"/><rect x="79" y="6" width="4" height="44"/><rect x="88" y="6" width="2" height="44"/>
+                  <rect x="94" y="6" width="6" height="44"/><rect x="104" y="6" width="2" height="44"/><rect x="110" y="6" width="3" height="44"/>
+                  <rect x="118" y="6" width="5" height="44"/><rect x="127" y="6" width="2" height="44"/><rect x="133" y="6" width="4" height="44"/>
+                  <rect x="142" y="6" width="6" height="44"/><rect x="152" y="6" width="2" height="44"/><rect x="158" y="6" width="4" height="44"/>
+                  <rect x="166" y="6" width="3" height="44"/>
+                </svg>
+
+                <!-- Sweeping Emerald Laser -->
+                <div class="laser-line absolute top-2 left-4 right-4 h-[2px] bg-emerald-400 shadow-[0_0_16px_4px_rgba(52,211,153,0.75)]"></div>
+              </div>
+
+              <!-- Auto-Cycling Scanned Product Pill -->
+              <div class="mt-3 flex items-center justify-between gap-2 rounded-xl bg-white/[0.06] px-3 py-2.5 border border-white/10">
+                <div class="min-w-0">
+                  <div id="scan-product-name" class="text-xs font-semibold truncate">Alpro Skyr Alternative Natur</div>
+                  <div id="scan-product-meta" class="text-[10px] font-mono text-emerald-400">62 kcal · 5,8g P · Offline DE</div>
+                </div>
+                <span class="shrink-0 w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-xs">✓</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- BENTO 4 (4 Cols): HOMESCREEN WIDGET (OpenFuelWidgetProvider.kt) -->
+          <div class="reveal reveal-delay-1 lg:col-span-4 liquid-glass spotlight-card rounded-[32px] p-6 sm:p-7 flex flex-col justify-between">
+            <div>
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/12 border border-teal-500/25 text-teal-600 dark:text-teal-300 text-xs font-semibold mb-4">
+                <span>📱</span> OpenFuelWidgetProvider.kt
+              </div>
+              <h3 class="font-display font-bold text-xl sm:text-2xl mb-2">Natives Homescreen-Widget</h3>
+              <p class="text-sm text-slate-600 dark:text-slate-400 mb-5">
+                Deine Kalorien &amp; Makros immer im Blick — mit direktem Quick-Add-Button direkt vom Android-Startbildschirm.
+              </p>
+            </div>
+
+            <!-- Interactive Miniature Android Widget -->
+            <div class="rounded-3xl p-4 bg-gradient-to-br from-slate-900 via-[#0C1422] to-slate-900 text-white border border-white/15 shadow-2xl">
+              <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                  <span class="font-display font-bold text-xs tracking-wide">OpenFuel</span>
+                </div>
+                <button id="widget-add-btn" type="button" title="Quick-Log (+220 kcal)"
+                  class="w-8 h-8 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-lg flex items-center justify-center shadow-lg shadow-emerald-500/40 transition-transform active:scale-90">
+                  +
+                </button>
+              </div>
+
+              <div class="flex items-baseline justify-between">
+                <div>
+                  <span id="widget-kcal" class="font-display font-extrabold text-2xl tabular-nums">1.420</span>
+                  <span class="text-xs text-slate-400 font-mono"> / 2.200 kcal</span>
+                </div>
+                <span id="widget-pct" class="text-xs font-mono text-emerald-400 tabular-nums">65%</span>
+              </div>
+
+              <div class="mt-2.5 h-2.5 rounded-full bg-white/10 overflow-hidden">
+                <div id="widget-bar" class="h-full rounded-full bg-gradient-to-r from-emerald-400 via-teal-400 to-sky-400 transition-all duration-500" style="width: 65%"></div>
+              </div>
+
+              <div class="mt-3 flex items-center justify-between text-[10px] font-mono text-slate-400">
+                <span>P: <strong id="widget-p" class="text-sky-300">112g</strong></span>
+                <span>KH: <strong id="widget-c" class="text-amber-300">145g</strong></span>
+                <span>F: <strong id="widget-f" class="text-rose-300">42g</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- BENTO 5 (4 Cols): TDEE & MIKRONÄHRSTOFFE (CalorieCalculator + MicroNutrients) -->
+          <div class="reveal reveal-delay-2 lg:col-span-4 liquid-glass spotlight-card rounded-[32px] p-6 sm:p-7 flex flex-col justify-between">
+            <div>
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/12 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs font-semibold mb-4">
+                <span>🧬</span> MicroNutrients.kt
+              </div>
+              <h3 class="font-display font-bold text-xl sm:text-2xl mb-2">Ziel-Rechner &amp; Mikros</h3>
+              <p class="text-sm text-slate-600 dark:text-slate-400 mb-4">
+                Automatische Kalorien- &amp; Makroberechnung plus detaillierte Mikronährstoff-Profile.
+              </p>
+            </div>
+
+            <!-- Interactive Goal Switcher -->
+            <div class="rounded-2xl p-4 bg-white/60 dark:bg-black/35 border border-slate-900/10 dark:border-white/10 space-y-3">
+              <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-900/5 dark:bg-white/5 text-xs font-semibold">
+                <button type="button" data-goal="cut" class="goal-btn py-1.5 rounded-lg bg-emerald-500 text-white shadow transition-all">Defizit</button>
+                <button type="button" data-goal="maintain" class="goal-btn py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-400 transition-all">Halten</button>
+                <button type="button" data-goal="bulk" class="goal-btn py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-400 transition-all">Aufbau</button>
+              </div>
+
+              <div class="flex items-baseline justify-between">
+                <span class="text-xs text-slate-500 dark:text-slate-400">Tagesziel (TDEE)</span>
+                <span id="goal-kcal" class="font-display font-extrabold text-xl text-emerald-600 dark:text-emerald-400 tabular-nums">2.050 kcal</span>
+              </div>
+
+              <div class="space-y-2 text-[11px]">
+                <div>
+                  <div class="flex justify-between mb-0.5"><span>Ballaststoffe</span><span id="micro-fiber" class="font-mono text-emerald-500">32 / 35g</span></div>
+                  <div class="h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+                    <div id="micro-fiber-bar" class="h-full bg-emerald-400 rounded-full transition-all duration-500" style="width: 91%"></div>
+                  </div>
+                </div>
+                <div>
+                  <div class="flex justify-between mb-0.5"><span>Magnesium</span><span id="micro-mag" class="font-mono text-sky-500">340 / 400mg</span></div>
+                  <div class="h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+                    <div id="micro-mag-bar" class="h-full bg-sky-400 rounded-full transition-all duration-500" style="width: 85%"></div>
+                  </div>
+                </div>
+                <div>
+                  <div class="flex justify-between mb-0.5"><span>Vitamin C</span><span id="micro-vitc" class="font-mono text-amber-500">95 / 110mg</span></div>
+                  <div class="h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+                    <div id="micro-vitc-bar" class="h-full bg-amber-400 rounded-full transition-all duration-500" style="width: 86%"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         PRIVACY-FIRST & BYOK ARCHITECTURE (KIBERATUNG-STYLE COMPARISON & FLOW)
+         ===================================================================== -->
+    <section id="privacy" class="py-16 sm:py-24 px-4 sm:px-6">
+      <div class="max-w-6xl mx-auto">
+        <div class="reveal max-w-2xl mx-auto text-center mb-14">
+          <span class="inline-block px-3.5 py-1 rounded-full text-xs font-mono uppercase tracking-widest bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 mb-4">
+            Architektur &amp; Datenschutz
+          </span>
+          <h2 class="font-display font-extrabold text-3xl sm:text-5xl tracking-tight mb-4">
+            Deine Gesundheitsdaten gehören <span class="text-gradient-fuel">nur dir.</span>
+          </h2>
+          <p class="text-slate-600 dark:text-slate-400 text-base sm:text-lg">
+            Während andere Tracker 60 €+ pro Jahr verlangen und deine Essgewohnheiten auf fremden Servern auswerten, dreht OpenFuel das Prinzip komplett um.
+          </p>
+        </div>
+
+        <!-- Animated Data-Flow Diagram Card -->
+        <div class="reveal liquid-glass spotlight-card rounded-[32px] p-6 sm:p-10 mb-6">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 items-center relative">
+            <!-- Node 1: Device -->
+            <div class="rounded-2xl p-5 bg-white/70 dark:bg-white/[0.04] border border-emerald-500/30 text-center">
+              <div class="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/15 text-emerald-500 dark:text-emerald-400 flex items-center justify-center mb-3">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+              </div>
+              <div class="font-display font-bold text-base">Dein Smartphone</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Lokale Room-DB, Rezepte, Verlauf &amp; Offline DE-Katalog</p>
+            </div>
+
+            <!-- Animated Connection & Vault -->
+            <div class="flex flex-col items-center justify-center gap-3">
+              <div class="w-full hidden md:block">
+                <svg class="w-full h-10" viewBox="0 0 260 40" fill="none">
+                  <path class="flow-path" d="M10 20 H250" stroke="url(#flowGrad)" stroke-width="2.5" stroke-linecap="round"/>
+                  <defs>
+                    <linearGradient id="flowGrad" x1="0" y1="0" x2="260" y2="0" gradientUnits="userSpaceOnUse">
+                      <stop stop-color="#34D399"/>
+                      <stop offset="0.5" stop-color="#38BDF8"/>
+                      <stop offset="1" stop-color="#34D399"/>
+                    </linearGradient>
+                  </defs>
+                </svg>
+              </div>
+              <div class="px-4 py-2.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-center">
+                <div class="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-300">SecureApiKeyVault.kt</div>
+                <div class="text-[11px] text-slate-600 dark:text-slate-300">Verschlüsselt • Kein Zwischenserver</div>
+              </div>
+            </div>
+
+            <!-- Node 3: Direct BYOK / Backups -->
+            <div class="rounded-2xl p-5 bg-white/70 dark:bg-white/[0.04] border border-sky-500/30 text-center">
+              <div class="w-12 h-12 mx-auto rounded-2xl bg-sky-500/15 text-sky-500 dark:text-sky-400 flex items-center justify-center mb-3">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              </div>
+              <div class="font-display font-bold text-base">Direkt &amp; Optional</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Dein eigener KI-Key (BYOK), Health Connect &amp; lokale JSON-Backups</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Comparison Split Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <!-- Problem Card -->
+          <div class="reveal liquid-glass rounded-[28px] p-6 sm:p-8 border-rose-500/15">
+            <div class="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-rose-500 dark:text-rose-400 mb-4">
+              <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+              Typische Tracking-Apps
+            </div>
+            <ul class="space-y-3.5 text-sm text-slate-600 dark:text-slate-400">
+              <li class="flex items-start gap-3">
+                <span class="mt-0.5 text-rose-500 font-bold">✕</span>
+                <span>Barcode-Scanner &amp; Makros hinter teuren 60–90 € Jahresabos versteckt.</span>
+              </li>
+              <li class="flex items-start gap-3">
+                <span class="mt-0.5 text-rose-500 font-bold">✕</span>
+                <span>Account-Pflicht, Werbebanner &amp; Tracking-SDKs im Hintergrund.</span>
+              </li>
+              <li class="flex items-start gap-3">
+                <span class="mt-0.5 text-rose-500 font-bold">✕</span>
+                <span>Ohne Internetverbindung oft komplett unbenutzbar.</span>
+              </li>
+              <li class="flex items-start gap-3">
+                <span class="mt-0.5 text-rose-500 font-bold">✕</span>
+                <span>Geschlossener Code — niemand weiß, was mit deinen Daten passiert.</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- OpenFuel Solution Card -->
+          <div class="reveal reveal-delay-1 liquid-glass spotlight-card rounded-[28px] p-6 sm:p-8 border-emerald-500/30">
+            <div class="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-4">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              Der OpenFuel Weg
+            </div>
+            <ul class="space-y-3.5 text-sm text-slate-700 dark:text-slate-200">
+              <li class="flex items-start gap-3">
+                <span class="mt-0.5 text-emerald-500 font-bold">✓</span>
+                <span><strong>100% Open Source (MIT)</strong> — jeder darf den Code auf GitHub prüfen &amp; verbessern.</span>
+              </li>
+              <li class="flex items-start gap-3">
+                <span class="mt-0.5 text-emerald-500 font-bold">✓</span>
+                <span><strong>Bring Your Own Key (BYOK)</strong> — nutze KI-Schätzungen direkt über deinen eigenen API-Schlüssel ohne Abo-Aufschlag.</span>
+              </li>
+              <li class="flex items-start gap-3">
+                <span class="mt-0.5 text-emerald-500 font-bold">✓</span>
+                <span><strong>Offline-First</strong> — integrierter deutscher Produktkatalog &amp; lokale JSON-Backups jederzeit exportierbar.</span>
+              </li>
+              <li class="flex items-start gap-3">
+                <span class="mt-0.5 text-emerald-500 font-bold">✓</span>
+                <span><strong>Natives Handwerk</strong> — 120Hz Jetpack Compose, Liquid Glass Cards, Health Connect &amp; smarte Erinnerungen.</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         LIQUID GLASS CRAFTSMANSHIP & 6-LANGUAGE INTERACTIVE PREVIEW
+         ===================================================================== -->
+    <section id="craft" class="py-16 sm:py-24 px-4 sm:px-6">
+      <div class="max-w-6xl mx-auto">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <!-- Left Explanation -->
+          <div class="reveal lg:col-span-6 space-y-5">
+            <span class="inline-block px-3.5 py-1 rounded-full text-xs font-mono uppercase tracking-widest bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+              Design &amp; Engineering
+            </span>
+            <h2 class="font-display font-extrabold text-3xl sm:text-4xl lg:text-5xl tracking-tight leading-tight">
+              Gebaut wie ein <span class="text-gradient-fuel">Flaggschiff.</span>
+            </h2>
+            <p class="text-slate-600 dark:text-slate-400 text-base sm:text-lg leading-relaxed">
+              OpenFuel verzichtet auf träge WebViews. Jede Karte, jedes Bottom-Sheet und jede Navigation nutzt eine eigene Liquid-Glass-Architektur in nativem Kotlin &amp; Jetpack Compose.
+            </p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
+              <div class="liquid-glass rounded-2xl p-4">
+                <div class="font-mono text-xs text-emerald-500 mb-1">LiquidGlassCard.kt</div>
+                <div class="font-display font-bold text-sm mb-1">Lichtbrechung &amp; Tiefe</div>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Feine Specular-Kanten, weiche Unschärfe &amp; adaptiver Dark/Light Mode.</p>
+              </div>
+              <div class="liquid-glass rounded-2xl p-4">
+                <div class="font-mono text-xs text-sky-500 mb-1">HapticEngine.kt</div>
+                <div class="font-display font-bold text-sm mb-1">Spürbare Präzision</div>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Abgestimmte Vibrationen bei Slider-Ticks, Scans und Tab-Wechseln.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Interactive 6-Language Switcher Card (LocaleHelper.kt) -->
+          <div class="reveal reveal-delay-1 lg:col-span-6">
+            <div class="liquid-glass spotlight-card rounded-[32px] p-6 sm:p-8">
+              <div class="flex items-center justify-between mb-5">
+                <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/60 dark:bg-white/10 text-xs font-mono">
+                  🌍 LocaleHelper.kt
+                </span>
+                <span class="text-xs text-slate-500 dark:text-slate-400">In-App Sprachwechsel</span>
+              </div>
+
+              <!-- Language Selector Pills -->
+              <div class="flex flex-wrap gap-2 mb-6">
+                <button type="button" data-lang="de" class="lang-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-500 text-white shadow-md transition-all">🇩🇪 Deutsch</button>
+                <button type="button" data-lang="en" class="lang-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 hover:bg-emerald-500/15 transition-all">🇬🇧 English</button>
+                <button type="button" data-lang="es" class="lang-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 hover:bg-emerald-500/15 transition-all">🇪🇸 Español</button>
+                <button type="button" data-lang="fr" class="lang-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 hover:bg-emerald-500/15 transition-all">🇫🇷 Français</button>
+                <button type="button" data-lang="it" class="lang-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 hover:bg-emerald-500/15 transition-all">🇮🇹 Italiano</button>
+                <button type="button" data-lang="tr" class="lang-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 hover:bg-emerald-500/15 transition-all">🇹🇷 Türkçe</button>
+              </div>
+
+              <!-- Dynamic Localized Preview Card -->
+              <div class="rounded-2xl p-5 bg-white/70 dark:bg-black/40 border border-slate-900/10 dark:border-white/10 space-y-4 transition-all">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <div id="i18n-greeting" class="text-xs font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Heute • Übersicht</div>
+                    <div id="i18n-title" class="font-display font-bold text-xl mt-0.5">Noch 660 kcal übrig</div>
+                  </div>
+                  <span id="i18n-cta" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 text-xs font-semibold">+ Mahlzeit</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2.5 text-center">
+                  <div class="rounded-xl p-2.5 bg-sky-500/10">
+                    <div id="i18n-p" class="text-[11px] text-slate-500 dark:text-slate-400">Protein</div>
+                    <div class="font-mono font-bold text-sm text-sky-600 dark:text-sky-300">132g</div>
+                  </div>
+                  <div class="rounded-xl p-2.5 bg-amber-500/10">
+                    <div id="i18n-c" class="text-[11px] text-slate-500 dark:text-slate-400">Kohlenhydrate</div>
+                    <div class="font-mono font-bold text-sm text-amber-600 dark:text-amber-300">168g</div>
+                  </div>
+                  <div class="rounded-xl p-2.5 bg-rose-500/10">
+                    <div id="i18n-f" class="text-[11px] text-slate-500 dark:text-slate-400">Fett</div>
+                    <div class="font-mono font-bold text-sm text-rose-600 dark:text-rose-300">46g</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         FAQ ACCORDION
+         ===================================================================== -->
+    <section id="faq" class="py-16 sm:py-24 px-4 sm:px-6">
+      <div class="max-w-3xl mx-auto">
+        <div class="reveal text-center mb-12">
+          <span class="inline-block px-3.5 py-1 rounded-full text-xs font-mono uppercase tracking-widest bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 mb-4">
+            Häufige Fragen
+          </span>
+          <h2 class="font-display font-extrabold text-3xl sm:text-4xl tracking-tight">Alles auf einen Blick</h2>
+        </div>
+
+        <div class="space-y-3.5">
+          <!-- FAQ 1 -->
+          <div class="reveal faq-item liquid-glass rounded-2xl overflow-hidden" data-open="true">
+            <button type="button" class="faq-trigger w-full px-6 py-5 text-left flex items-center justify-between gap-4 font-display font-bold text-base sm:text-lg">
+              <span>Ist OpenFuel wirklich komplett kostenlos?</span>
+              <svg class="faq-chevron w-5 h-5 shrink-0 text-emerald-500 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-content">
+              <div class="overflow-hidden">
+                <p class="px-6 pb-5 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Ja! OpenFuel steht unter der freien MIT-Lizenz auf GitHub. Es gibt keine Abos, keine Werbung und keine künstlichen Feature-Sperren. Barcode-Scanner, Offline-Katalog, Rezepte, Makros, Mikronährstoffe, Widgets und Health Connect sind vollständig enthalten.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- FAQ 2 -->
+          <div class="reveal faq-item liquid-glass rounded-2xl overflow-hidden" data-open="false">
+            <button type="button" class="faq-trigger w-full px-6 py-5 text-left flex items-center justify-between gap-4 font-display font-bold text-base sm:text-lg">
+              <span>Wie funktioniert die KI-Mahlzeitenschätzung (BYOK)?</span>
+              <svg class="faq-chevron w-5 h-5 shrink-0 text-emerald-500 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-content">
+              <div class="overflow-hidden">
+                <p class="px-6 pb-5 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+                  BYOK steht für <em>Bring Your Own Key</em>. Du hinterlegst deinen eigenen API-Schlüssel sicher verschlüsselt im lokalen <code class="font-mono text-xs text-emerald-500">SecureApiKeyVault</code>. Die App kommuniziert dann direkt mit deinem gewählten KI-Anbieter — ohne Mittelsmann und ohne monatliches App-Abo. Ohne KI-Key funktionieren Barcode-Scan und manuelles Tracking selbstverständlich ebenfalls uneingeschränkt.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- FAQ 3 -->
+          <div class="reveal faq-item liquid-glass rounded-2xl overflow-hidden" data-open="false">
+            <button type="button" class="faq-trigger w-full px-6 py-5 text-left flex items-center justify-between gap-4 font-display font-bold text-base sm:text-lg">
+              <span>Was passiert mit meinen Daten bei einem Handywechsel?</span>
+              <svg class="faq-chevron w-5 h-5 shrink-0 text-emerald-500 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-content">
+              <div class="overflow-hidden">
+                <p class="px-6 pb-5 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Über den integrierten <code class="font-mono text-xs text-emerald-500">BackupManager</code> kannst du dein komplettes Tagebuch, eigene Rezepte und Einstellungen jederzeit als lokale JSON-Datei exportieren und auf jedem neuen Gerät wieder importieren — komplett unter deiner Kontrolle.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- FAQ 4 -->
+          <div class="reveal faq-item liquid-glass rounded-2xl overflow-hidden" data-open="false">
+            <button type="button" class="faq-trigger w-full px-6 py-5 text-left flex items-center justify-between gap-4 font-display font-bold text-base sm:text-lg">
+              <span>Wie kann ich OpenFuel installieren oder mitentwickeln?</span>
+              <svg class="faq-chevron w-5 h-5 shrink-0 text-emerald-500 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-content">
+              <div class="overflow-hidden">
+                <p class="px-6 pb-5 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Besuche das GitHub-Repository unter <a href="https://github.com/mixxermannipro/OpenFuel" target="_blank" rel="noopener noreferrer" class="text-emerald-500 underline underline-offset-4 hover:text-emerald-400">github.com/mixxermannipro/OpenFuel</a>. Dort findest du den gesamten Kotlin-/Jetpack-Compose-Quellcode, Releases und kannst jederzeit Pull Requests oder Feature-Ideen einreichen.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         OPEN-SOURCE GITHUB CTA BANNER (CLONE + DIRECT LINKS)
+         ===================================================================== -->
+    <section class="py-16 sm:py-24 px-4 sm:px-6">
+      <div class="max-w-5xl mx-auto">
+        <div class="reveal liquid-glass-strong spotlight-card rounded-[36px] p-8 sm:p-14 text-center relative overflow-hidden">
+          <!-- Subtle Internal Gradient Accent -->
+          <div class="absolute -top-24 left-1/2 -translate-x-1/2 w-[36rem] h-48 bg-emerald-500/20 blur-3xl pointer-events-none"></div>
+
+          <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-600 dark:text-emerald-300 text-xs font-mono mb-6">
+            <span>mixxermannipro/openfuel</span>
+          </div>
+
+          <h2 class="font-display font-extrabold text-3xl sm:text-5xl tracking-tight mb-4">
+            Bereit für <span class="text-gradient-fuel">echtes Open-Source-Tracking?</span>
+          </h2>
+          <p class="text-slate-600 dark:text-slate-300 text-base sm:text-lg max-w-2xl mx-auto mb-8">
+            Entdecke den Quellcode, lade dir die App herunter, gib dem Projekt einen Stern auf GitHub oder baue deine eigene Version mit Android Studio.
+          </p>
+
+          <!-- Primary Repository Buttons -->
+          <div class="flex flex-col sm:flex-row items-center justify-center gap-3.5 mb-8">
+            <a href="https://github.com/mixxermannipro/OpenFuel" target="_blank" rel="noopener noreferrer"
+              class="magnetic-btn btn-fuel w-full sm:w-auto px-8 py-4 rounded-2xl font-display font-bold text-base inline-flex items-center justify-center gap-2.5">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+              </svg>
+              <span>GitHub Repository öffnen</span>
+            </a>
+
+            <a href="https://github.com/mixxermannipro/OpenFuel/releases" target="_blank" rel="noopener noreferrer"
+              class="magnetic-btn liquid-glass w-full sm:w-auto px-6 py-4 rounded-2xl font-display font-semibold text-base inline-flex items-center justify-center gap-2 hover:border-emerald-400/50 transition-all">
+              <svg class="w-4 h-4 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Releases &amp; APK</span>
+            </a>
+          </div>
+
+          <!-- One-Click Git Clone Snippet -->
+          <div class="max-w-xl mx-auto rounded-2xl p-2 pl-4 bg-slate-900/90 dark:bg-black/55 border border-white/15 flex items-center justify-between gap-3 text-left">
+            <code id="clone-command" class="font-mono text-xs sm:text-sm text-emerald-300 truncate">git clone https://github.com/mixxermannipro/OpenFuel.git</code>
+            <button id="copy-clone-btn" type="button"
+              class="shrink-0 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-emerald-500/25 text-white text-xs font-semibold transition-all active:scale-95">
+              Kopieren
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =====================================================================
+       FOOTER
+       ===================================================================== -->
+  <footer class="relative z-10 border-t border-slate-900/10 dark:border-white/[0.07] py-10 px-4 sm:px-6">
+    <div class="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-5 text-sm text-slate-500 dark:text-slate-400">
+      <div class="flex items-center gap-2.5">
+        <div class="w-7 h-7 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-white">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 2.5C12 2.5 6.5 8 6.5 13.2a5.5 5.5 0 0 0 11 0C17.5 8 12 2.5 12 2.5Z"/>
+          </svg>
+        </div>
+        <span class="font-display font-bold text-slate-900 dark:text-white">OpenFuel</span>
+        <span>•</span>
+        <span class="font-mono text-xs">MIT License</span>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-center gap-5 text-xs sm:text-sm">
+        <a href="#demo" class="hover:text-emerald-500 transition-colors">Demo</a>
+        <a href="#privacy" class="hover:text-emerald-500 transition-colors">Datenschutz</a>
+        <a href="#faq" class="hover:text-emerald-500 transition-colors">FAQ</a>
+        <a href="https://github.com/mixxermannipro/OpenFuel" target="_blank" rel="noopener noreferrer" class="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline">
+          GitHub: mixxermannipro/openfuel ↗
+        </a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Liquid Glass Toast Notification (Replaces alert()) -->
+  <div id="toast" role="status" aria-live="polite"
+    class="fixed bottom-6 left-1/2 -translate-x-1/2 translate-y-12 opacity-0 pointer-events-none z-[120] liquid-glass-strong rounded-full px-5 py-3 text-sm font-medium flex items-center gap-2.5 shadow-2xl transition-all duration-300">
+    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+    <span id="toast-message">In die Zwischenablage kopiert!</span>
+  </div>
+
+  <!-- =====================================================================
+       INTERACTIVE MOTION, LIVE WIDGETS & PHYSICS SCRIPT
+       ===================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      /* -------------------------------------------------------------------
+         1. TOAST NOTIFICATION HELPER (NO alert() EVER)
+         ------------------------------------------------------------------- */
+      const toastEl = document.getElementById('toast');
+      const toastMsg = document.getElementById('toast-message');
+      let toastTimer = null;
+
+      function showToast(message) {
+        if (!toastEl || !toastMsg) return;
+        toastMsg.textContent = message;
+        toastEl.classList.remove('translate-y-12', 'opacity-0');
+        toastEl.classList.add('translate-y-0', 'opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.add('translate-y-12', 'opacity-0');
+          toastEl.classList.remove('translate-y-0', 'opacity-100');
+        }, 2600);
+      }
+
+      /* -------------------------------------------------------------------
+         2. DARK / LIGHT LIQUID GLASS THEME TOGGLE
+         ------------------------------------------------------------------- */
+      const themeToggleBtn = document.getElementById('theme-toggle');
+      const htmlEl = document.documentElement;
+
+      if (themeToggleBtn) {
+        themeToggleBtn.addEventListener('click', () => {
+          const isDark = htmlEl.classList.toggle('dark');
+          showToast(isDark ? 'Dark Liquid Glass aktiviert' : 'Light Frost Glass aktiviert');
+        });
+      }
+
+      /* -------------------------------------------------------------------
+         3. MOBILE NAVIGATION DRAWER
+         ------------------------------------------------------------------- */
+      const mobileBtn = document.getElementById('mobile-menu-btn');
+      const mobileDrawer = document.getElementById('mobile-drawer');
+      const burgerOpen = document.getElementById('burger-open');
+      const burgerClose = document.getElementById('burger-close');
+
+      function setMobileMenu(open) {
+        if (!mobileDrawer) return;
+        mobileDrawer.classList.toggle('hidden', !open);
+        mobileDrawer.classList.toggle('flex', open);
+        burgerOpen.classList.toggle('hidden', open);
+        burgerClose.classList.toggle('hidden', !open);
+      }
+
+      if (mobileBtn) {
+        mobileBtn.addEventListener('click', () => {
+          const isClosed = mobileDrawer.classList.contains('hidden');
+          setMobileMenu(isClosed);
+        });
+      }
+      document.querySelectorAll('.mobile-nav-link').forEach((link) => {
+        link.addEventListener('click', () => setMobileMenu(false));
+      });
+
+      /* -------------------------------------------------------------------
+         4. SCROLL PROGRESS BAR
+         ------------------------------------------------------------------- */
+      const scrollProgress = document.getElementById('scroll-progress');
+      function updateScrollProgress() {
+        const scrollTop = window.scrollY || document.documentElement.scrollTop;
+        const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+        const ratio = docHeight > 0 ? Math.min(Math.max(scrollTop / docHeight, 0), 1) : 0;
+        if (scrollProgress) {
+          scrollProgress.style.transform = `scaleX(${ratio})`;
+        }
+      }
+      window.addEventListener('scroll', updateScrollProgress, { passive: true });
+      updateScrollProgress();
+
+      /* -------------------------------------------------------------------
+         5. INTERSECTION OBSERVER: BLUR-TO-SHARP REVEAL + ANIMATED COUNTERS
+         ------------------------------------------------------------------- */
+      const revealEls = document.querySelectorAll('.reveal');
+      const revealObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-visible');
+              revealObserver.unobserve(entry.target);
+            }
+          });
+        },
+        { threshold: 0.12, rootMargin: '0px 0px -36px 0px' }
+      );
+      revealEls.forEach((el) => revealObserver.observe(el));
+
+      // Animated Counters
+      const counters = document.querySelectorAll('.counter');
+      const counterObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            const el = entry.target;
+            const target = parseInt(el.dataset.target || '0', 10);
+            const duration = 1100;
+            const start = performance.now();
+
+            function tick(now) {
+              const progress = Math.min((now - start) / duration, 1);
+              const eased = 1 - Math.pow(1 - progress, 3);
+              el.textContent = Math.round(eased * target).toString();
+              if (progress < 1) requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+            counterObserver.unobserve(el);
+          });
+        },
+        { threshold: 0.4 }
+      );
+      counters.forEach((c) => counterObserver.observe(c));
+
+      /* -------------------------------------------------------------------
+         6. CURSOR-TRACKED SPECULAR SPOTLIGHT ON LIQUID GLASS CARDS
+         ------------------------------------------------------------------- */
+      document.querySelectorAll('.spotlight-card').forEach((card) => {
+        card.addEventListener('mousemove', (e) => {
+          const rect = card.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+          card.style.setProperty('--mx', `${x}px`);
+          card.style.setProperty('--my', `${y}px`);
+        });
+      });
+
+      /* -------------------------------------------------------------------
+         7. MAGNETIC BUTTON MICRO-PHYSICS (DESKTOP POINTER)
+         ------------------------------------------------------------------- */
+      if (window.matchMedia('(pointer: fine)').matches) {
+        document.querySelectorAll('.magnetic-btn').forEach((btn) => {
+          btn.addEventListener('mousemove', (e) => {
+            const rect = btn.getBoundingClientRect();
+            const relX = (e.clientX - rect.left - rect.width / 2) * 0.16;
+            const relY = (e.clientY - rect.top - rect.height / 2) * 0.18;
+            btn.style.transform = `translate3d(${relX}px, ${relY}px, 0)`;
+          });
+          btn.addEventListener('mouseleave', () => {
+            btn.style.transform = 'translate3d(0, 0, 0)';
+          });
+        });
+      }
+
+      /* -------------------------------------------------------------------
+         8. 3D PERSPECTIVE TILT + GLARE ON HERO PHONE MOCKUP
+         ------------------------------------------------------------------- */
+      const heroPhone = document.getElementById('hero-phone');
+      const phoneGlare = document.getElementById('phone-glare');
+
+      if (heroPhone && window.matchMedia('(pointer: fine)').matches) {
+        const stage = heroPhone.parentElement;
+        stage.addEventListener('mousemove', (e) => {
+          const rect = heroPhone.getBoundingClientRect();
+          const x = (e.clientX - rect.left) / rect.width;
+          const y = (e.clientY - rect.top) / rect.height;
+          const rotateY = (x - 0.5) * 14;
+          const rotateX = (0.5 - y) * 12;
+          heroPhone.style.transform = `rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg)`;
+          if (phoneGlare) {
+            phoneGlare.style.setProperty('--gx', `${Math.round(x * 100)}%`);
+            phoneGlare.style.setProperty('--gy', `${Math.round(y * 100)}%`);
+          }
+        });
+        stage.addEventListener('mouseleave', () => {
+          heroPhone.style.transform = 'rotateX(0deg) rotateY(0deg)';
+        });
+      }
+
+      /* -------------------------------------------------------------------
+         9. INTERACTIVE HERO PHONE TABS & LIVE QUICK-ADD SNACK
+         ------------------------------------------------------------------- */
+      const phoneNavBtns = document.querySelectorAll('.phone-nav-btn');
+      const phoneScreens = {
+        today: document.getElementById('phone-tab-today'),
+        ai: document.getElementById('phone-tab-ai'),
+        history: document.getElementById('phone-tab-history'),
+        recipes: document.getElementById('phone-tab-recipes'),
+      };
+
+      phoneNavBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.dataset.phoneTab;
+          Object.entries(phoneScreens).forEach(([key, screen]) => {
+            if (screen) screen.classList.toggle('hidden', key !== target);
+          });
+          phoneNavBtns.forEach((b) => {
+            const active = b.dataset.phoneTab === target;
+            b.classList.toggle('bg-emerald-500/25', active);
+            b.classList.toggle('text-emerald-300', active);
+            b.classList.toggle('text-slate-400', !active);
+          });
+        });
+      });
+
+      // Quick-Add Snack inside Hero Phone
+      const phoneQuickAdd = document.getElementById('phone-quick-add');
+      const phoneKcalVal = document.getElementById('phone-kcal-val');
+      const phoneKcalRing = document.getElementById('phone-kcal-ring');
+      const phoneRemaining = document.getElementById('phone-remaining');
+      const phonePVal = document.getElementById('phone-p-val');
+      const phonePBar = document.getElementById('phone-p-bar');
+      const phoneMealsList = document.getElementById('phone-meals-list');
+
+      let phoneState = { kcal: 1640, goal: 2300, p: 132, pGoal: 160, addedCount: 0 };
+      const sampleSnacks = [
+        { emoji: '🍎', name: 'Apfel & 20g Mandeln', kcal: 195, p: 5 },
+        { emoji: '🧀', name: 'Körniger Frischkäse', kcal: 185, p: 24 },
+        { emoji: '🍫', name: 'Protein-Riegel Dark', kcal: 210, p: 20 },
+      ];
+
+      if (phoneQuickAdd) {
+        phoneQuickAdd.addEventListener('click', () => {
+          const snack = sampleSnacks[phoneState.addedCount % sampleSnacks.length];
+          phoneState.addedCount += 1;
+
+          if (phoneState.kcal + snack.kcal > 2550) {
+            // Smooth reset for endless demoing
+            phoneState.kcal = 1640;
+            phoneState.p = 132;
+            const extras = phoneMealsList.querySelectorAll('.extra-snack-row');
+            extras.forEach((n) => n.remove());
+            showToast('Tages-Demo zurückgesetzt');
+          } else {
+            phoneState.kcal += snack.kcal;
+            phoneState.p += snack.p;
+            const row = document.createElement('div');
+            row.className = 'extra-snack-row rounded-2xl p-3 bg-emerald-500/10 border border-emerald-400/25 flex items-center justify-between';
+            row.innerHTML = `
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-xl bg-emerald-500/20 flex items-center justify-center text-sm">${snack.emoji}</span>
+                <div>
+                  <div class="text-xs font-semibold">${snack.name}</div>
+                  <div class="text-[10px] text-emerald-300">Gerade geloggt • +${snack.p}g P</div>
+                </div>
+              </div>
+              <span class="font-mono text-xs font-bold text-emerald-300">${snack.kcal}</span>
+            `;
+            phoneMealsList.prepend(row);
+          }
+
+          const pct = Math.min(phoneState.kcal / phoneState.goal, 1);
+          const circumference = 257.6;
+          phoneKcalRing.style.strokeDashoffset = (circumference * (1 - pct)).toFixed(1);
+          phoneKcalVal.textContent = phoneState.kcal.toLocaleString('de-DE');
+          const rem = Math.max(phoneState.goal - phoneState.kcal, 0);
+          phoneRemaining.textContent = rem > 0 ? `${rem} kcal übrig` : 'Tagesziel erreicht! 🎉';
+          phonePVal.textContent = `${phoneState.p} / ${phoneState.pGoal}g`;
+          phonePBar.style.width = `${Math.min((phoneState.p / phoneState.pGoal) * 100, 100)}%`;
+        });
+      }
+
+      /* -------------------------------------------------------------------
+         10. INTERACTIVE BENTO 1: LIVE KI-MAHLZEITENSCHÄTZUNG
+         ------------------------------------------------------------------- */
+      const aiPresets = {
+        bowl: {
+          text: 'Lachsfilet 180g mit Sushireis, halbe Avocado, Edamame & Sesam',
+          kcal: 745, p: 49, c: 64, f: 31,
+          micro: 'Omega-3 reich · 9g Ballaststoffe', conf: 96
+        },
+        oats: {
+          text: '80g Haferflocken, 250g Skyr, 30g Whey Vanille, Blaubeeren & Zimt',
+          kcal: 585, p: 56, c: 68, f: 9,
+          micro: '11g Ballaststoffe · Kalzium 320mg', conf: 98
+        },
+        doener: {
+          text: 'Hähnchen-Döner Teller mit Reis, gemischtem Salat & Knoblauchsauce',
+          kcal: 860, p: 58, c: 76, f: 34,
+          micro: 'Vitamin C 48mg · Zink 5,4mg', conf: 91
+        }
+      };
+
+      const aiInput = document.getElementById('ai-demo-input');
+      const aiRunBtn = document.getElementById('ai-demo-run');
+      const aiBeam = document.getElementById('ai-beam');
+      const aiStatus = document.getElementById('ai-status-text');
+      const aiMicro = document.getElementById('ai-micro-tag');
+      const aiKcal = document.getElementById('ai-kcal');
+      const aiProtein = document.getElementById('ai-protein');
+      const aiCarbs = document.getElementById('ai-carbs');
+      const aiFat = document.getElementById('ai-fat');
+
+      function runAiEstimate(data) {
+        if (!aiBeam) return;
+        aiBeam.classList.remove('hidden');
+        aiStatus.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> KI analysiert Zutaten &amp; Portionen...';
+
+        setTimeout(() => {
+          aiBeam.classList.add('hidden');
+          aiStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> Konfidenz: ${data.conf}% • Nährwerte berechnet`;
+          aiMicro.textContent = data.micro;
+          aiKcal.textContent = data.kcal.toString();
+          aiProtein.textContent = `${data.p}g`;
+          aiCarbs.textContent = `${data.c}g`;
+          aiFat.textContent = `${data.f}g`;
+        }, 620);
+      }
+
+      document.querySelectorAll('.ai-preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.aiPreset;
+          const preset = aiPresets[key];
+          if (!preset) return;
+          aiInput.value = preset.text;
+
+          document.querySelectorAll('.ai-preset-btn').forEach((b) => {
+            const active = b === btn;
+            b.className = active
+              ? 'ai-preset-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 transition-all hover:scale-[1.02]'
+              : 'ai-preset-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 border border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-slate-300 transition-all hover:scale-[1.02]';
+          });
+          runAiEstimate(preset);
+        });
+      });
+
+      if (aiRunBtn) {
+        aiRunBtn.addEventListener('click', () => {
+          const val = (aiInput.value || '').trim().toLowerCase();
+          if (!val) {
+            showToast('Bitte gib eine Mahlzeit ein');
+            return;
+          }
+          // Deterministic smart heuristic for custom user input
+          let hash = 0;
+          for (let i = 0; i < val.length; i++) hash = (hash * 31 + val.charCodeAt(i)) % 1000;
+          const p = 18 + (hash % 42);
+          const c = 25 + ((hash * 3) % 65);
+          const f = 8 + ((hash * 7) % 28);
+          const kcal = p * 4 + c * 4 + f * 9;
+          runAiEstimate({
+            kcal, p, c, f,
+            micro: 'Eisen 3,1mg · Ballaststoffe 7g',
+            conf: 92 + (hash % 6)
+          });
+        });
+      }
+
+      /* -------------------------------------------------------------------
+         11. INTERACTIVE BENTO 2: PRECISION RULER SLIDER (PrecisionSliders.kt)
+         ------------------------------------------------------------------- */
+      const rangeInput = document.getElementById('precision-range');
+      const gramsEl = document.getElementById('slider-grams');
+      const kcalEl = document.getElementById('slider-kcal');
+      const pEl = document.getElementById('slider-p');
+      const cEl = document.getElementById('slider-c');
+      const fEl = document.getElementById('slider-f');
+      const fillEl = document.getElementById('precision-fill');
+      const thumbEl = document.getElementById('precision-thumb');
+
+      function updatePrecisionSlider() {
+        if (!rangeInput) return;
+        const g = parseFloat(rangeInput.value);
+        const min = parseFloat(rangeInput.min);
+        const max = parseFloat(rangeInput.max);
+        const pct = ((g - min) / (max - min)) * 100;
+
+        gramsEl.textContent = Math.round(g).toString();
+        kcalEl.textContent = `${Math.round(g * 3.72)} kcal`;
+        pEl.textContent = `${(g * 0.135).toFixed(1)}g`;
+        cEl.textContent = `${(g * 0.587).toFixed(1)}g`;
+        fEl.textContent = `${(g * 0.07).toFixed(1)}g`;
+
+        fillEl.style.width = `${pct}%`;
+        thumbEl.style.left = `${pct}%`;
+      }
+
+      if (rangeInput) {
+        rangeInput.addEventListener('input', updatePrecisionSlider);
+        updatePrecisionSlider();
+      }
+
+      /* -------------------------------------------------------------------
+         12. INTERACTIVE BENTO 3: AUTO-CYCLING BARCODE SCANNER PRODUCTS
+         ------------------------------------------------------------------- */
+      const scanProducts = [
+        { name: 'Alpro Skyr Alternative Natur', meta: '62 kcal · 5,8g P · Offline DE' },
+        { name: 'Kölln Kernige Haferflocken', meta: '372 kcal · 13,5g P · Offline DE' },
+        { name: 'ESN Designer Whey Cinnamon', meta: '382 kcal · 76,0g P · Open Food Facts' },
+        { name: 'REWE Bio Magerquark 500g', meta: '68 kcal · 12,2g P · Offline DE' },
+      ];
+      const scanNameEl = document.getElementById('scan-product-name');
+      const scanMetaEl = document.getElementById('scan-product-meta');
+      let scanIdx = 0;
+
+      setInterval(() => {
+        if (!scanNameEl || !scanMetaEl) return;
+        scanIdx = (scanIdx + 1) % scanProducts.length;
+        scanNameEl.textContent = scanProducts[scanIdx].name;
+        scanMetaEl.textContent = scanProducts[scanIdx].meta;
+      }, 2800);
+
+      /* -------------------------------------------------------------------
+         13. INTERACTIVE BENTO 4: HOMESCREEN WIDGET QUICK-ADD SIMULATION
+         ------------------------------------------------------------------- */
+      const widgetAddBtn = document.getElementById('widget-add-btn');
+      const widgetKcal = document.getElementById('widget-kcal');
+      const widgetPct = document.getElementById('widget-pct');
+      const widgetBar = document.getElementById('widget-bar');
+      const widgetP = document.getElementById('widget-p');
+      const widgetC = document.getElementById('widget-c');
+      const widgetF = document.getElementById('widget-f');
+
+      let wState = { kcal: 1420, goal: 2200, p: 112, c: 145, f: 42 };
+
+      if (widgetAddBtn) {
+        widgetAddBtn.addEventListener('click', () => {
+          if (wState.kcal >= 2200) {
+            wState = { kcal: 1420, goal: 2200, p: 112, c: 145, f: 42 };
+          } else {
+            wState.kcal += 220;
+            wState.p += 18;
+            wState.c += 22;
+            wState.f += 6;
+          }
+          const pct = Math.min(Math.round((wState.kcal / wState.goal) * 100), 100);
+          widgetKcal.textContent = wState.kcal.toLocaleString('de-DE');
+          widgetPct.textContent = `${pct}%`;
+          widgetBar.style.width = `${pct}%`;
+          widgetP.textContent = `${wState.p}g`;
+          widgetC.textContent = `${wState.c}g`;
+          widgetF.textContent = `${wState.f}g`;
+        });
+      }
+
+      /* -------------------------------------------------------------------
+         14. INTERACTIVE BENTO 5: TDEE GOAL & MICRONUTRIENTS SWITCHER
+         ------------------------------------------------------------------- */
+      const goalPresets = {
+        cut: { kcal: '2.050 kcal', fiber: '32 / 35g', fiberW: '91%', mag: '340 / 400mg', magW: '85%', vitc: '95 / 110mg', vitcW: '86%' },
+        maintain: { kcal: '2.450 kcal', fiber: '34 / 35g', fiberW: '97%', mag: '380 / 400mg', magW: '95%', vitc: '108 / 110mg', vitcW: '98%' },
+        bulk: { kcal: '2.850 kcal', fiber: '38 / 40g', fiberW: '95%', mag: '410 / 420mg', magW: '98%', vitc: '115 / 110mg', vitcW: '100%' },
+      };
+
+      document.querySelectorAll('.goal-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const g = goalPresets[btn.dataset.goal];
+          if (!g) return;
+          document.querySelectorAll('.goal-btn').forEach((b) => {
+            const active = b === btn;
+            b.className = active
+              ? 'goal-btn py-1.5 rounded-lg bg-emerald-500 text-white shadow transition-all'
+              : 'goal-btn py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-400 transition-all';
+          });
+          document.getElementById('goal-kcal').textContent = g.kcal;
+          document.getElementById('micro-fiber').textContent = g.fiber;
+          document.getElementById('micro-fiber-bar').style.width = g.fiberW;
+          document.getElementById('micro-mag').textContent = g.mag;
+          document.getElementById('micro-mag-bar').style.width = g.magW;
+          document.getElementById('micro-vitc').textContent = g.vitc;
+          document.getElementById('micro-vitc-bar').style.width = g.vitcW;
+        });
+      });
+
+      /* -------------------------------------------------------------------
+         15. 6-LANGUAGE LIVE PREVIEW (LocaleHelper.kt)
+         ------------------------------------------------------------------- */
+      const i18nData = {
+        de: { greeting: 'Heute • Übersicht', title: 'Noch 660 kcal übrig', cta: '+ Mahlzeit', p: 'Protein', c: 'Kohlenhydrate', f: 'Fett' },
+        en: { greeting: 'Today • Dashboard', title: '660 kcal remaining', cta: '+ Add Meal', p: 'Protein', c: 'Carbs', f: 'Fat' },
+        es: { greeting: 'Hoy • Resumen', title: 'Quedan 660 kcal', cta: '+ Comida', p: 'Proteínas', c: 'Carbohidratos', f: 'Grasas' },
+        fr: { greeting: 'Aujourd’hui • Aperçu', title: '660 kcal restantes', cta: '+ Repas', p: 'Protéines', c: 'Glucides', f: 'Lipides' },
+        it: { greeting: 'Oggi • Riepilogo', title: '660 kcal rimanenti', cta: '+ Pasto', p: 'Proteine', c: 'Carboidrati', f: 'Grassi' },
+        tr: { greeting: 'Bugün • Özet', title: '660 kcal kaldı', cta: '+ Öğün Ekle', p: 'Protein', c: 'Karbonhidrat', f: 'Yağ' },
+      };
+
+      document.querySelectorAll('.lang-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const lang = i18nData[btn.dataset.lang];
+          if (!lang) return;
+          document.querySelectorAll('.lang-btn').forEach((b) => {
+            const active = b === btn;
+            b.className = active
+              ? 'lang-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-500 text-white shadow-md transition-all'
+              : 'lang-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/5 dark:bg-white/5 hover:bg-emerald-500/15 transition-all';
+          });
+          document.getElementById('i18n-greeting').textContent = lang.greeting;
+          document.getElementById('i18n-title').textContent = lang.title;
+          document.getElementById('i18n-cta').textContent = lang.cta;
+          document.getElementById('i18n-p').textContent = lang.p;
+          document.getElementById('i18n-c').textContent = lang.c;
+          document.getElementById('i18n-f').textContent = lang.f;
+        });
+      });
+
+      /* -------------------------------------------------------------------
+         16. FAQ ACCORDION
+         ------------------------------------------------------------------- */
+      document.querySelectorAll('.faq-trigger').forEach((trigger) => {
+        trigger.addEventListener('click', () => {
+          const item = trigger.closest('.faq-item');
+          const currentlyOpen = item.getAttribute('data-open') === 'true';
+          document.querySelectorAll('.faq-item').forEach((el) => el.setAttribute('data-open', 'false'));
+          item.setAttribute('data-open', currentlyOpen ? 'false' : 'true');
+        });
+      });
+
+      /* -------------------------------------------------------------------
+         17. CLIPBOARD COPY (document.execCommand FOR IFRAME COMPATIBILITY)
+         ------------------------------------------------------------------- */
+      const copyBtn = document.getElementById('copy-clone-btn');
+      const cloneCmd = document.getElementById('clone-command');
+
+      if (copyBtn && cloneCmd) {
+        copyBtn.addEventListener('click', () => {
+          const text = cloneCmd.textContent || 'git clone https://github.com/mixxermannipro/OpenFuel.git';
+          try {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.setAttribute('readonly', '');
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            copyBtn.textContent = 'Kopiert ✓';
+            showToast('Git-Clone-Befehl kopiert!');
+            setTimeout(() => {
+              copyBtn.textContent = 'Kopieren';
+            }, 2000);
+          } catch (err) {
+            showToast('Kopieren fehlgeschlagen — bitte manuell markieren.');
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

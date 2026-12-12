@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Sicherheitslücke melden
+    url: https://github.com/mixxermannipro/OpenFuel/security/advisories/new
+    about: Bitte Sicherheitslücken nur privat melden, nicht als öffentliches Issue.
+  - name: Mitmachen
+    url: https://github.com/mixxermannipro/OpenFuel/blob/main/CONTRIBUTING.md
+    about: So kannst du zu OpenFuel beitragen.

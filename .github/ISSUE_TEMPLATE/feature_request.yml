@@ -1,0 +1,43 @@
+name: Feature Request
+description: Eine neue Funktion für OpenFuel vorschlagen
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        OpenFuel bleibt bewusst schlank. Beschreibe das Problem aus Nutzersicht, nicht nur die Lösung.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Welches Problem löst die Funktion?
+      description: Was ist aktuell umständlich, langsam oder fehlt?
+    validations:
+      required: true
+  - type: textarea
+    id: loesung
+    attributes:
+      label: Deine Wunschlösung
+      description: Wie sollte es sich anfühlen und funktionieren?
+    validations:
+      required: true
+  - type: textarea
+    id: alternativen
+    attributes:
+      label: Alternativen
+      description: Gibt es andere Wege, die du schon probiert hast?
+  - type: dropdown
+    id: bereich
+    attributes:
+      label: Bereich
+      options:
+        - Eintragen (Foto, Barcode, Suche, manuell)
+        - KI-Schätzung
+        - Datenbank und Produkte
+        - Verlauf und Ziele
+        - Health Connect
+        - Design und Bedienung
+        - Sprachen
+        - Sonstiges
+    validations:
+      required: true
