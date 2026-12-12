@@ -3,14 +3,8 @@ name: Android CI
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
   workflow_dispatch:
 
 concurrency:
@@ -28,26 +22,80 @@ jobs:
     steps:
       - name: Code auschecken
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Wichtig: Kein paths-ignore am Trigger, sonst meldet sich dieser
+      # Pflicht-Check bei reinen Doku-PRs nie und blockiert den Merge.
+      # Stattdessen läuft der Job immer und winkt Doku-Änderungen schnell durch.
+      - name: Prüfen, ob Code geändert wurde
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            DATEIEN=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          elif git rev-parse HEAD~1 >/dev/null 2>&1; then
+            DATEIEN=$(git diff --name-only HEAD~1 HEAD)
+          else
+            DATEIEN="app"
+          fi
+          echo "Geänderte Dateien:"
+          echo "$DATEIEN"
+          CODE=false
+          while IFS= read -r datei; do
+            [ -z "$datei" ] && continue
+            case "$datei" in
+              docs/*|*.md) ;;
+              *) CODE=true ;;
+            esac
+          done <<< "$DATEIEN"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          if [ "$CODE" = "false" ]; then
+            echo "Nur Doku geändert, Build wird übersprungen."
+          fi
 
       - name: JDK 17 einrichten
+        if: steps.changes.outputs.code == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Gradle einrichten (mit Cache)
+        if: steps.changes.outputs.code == 'true'
         uses: gradle/actions/setup-gradle@v4
 
+
+      # Die App erwartet eine debug.keystore im Projekt-Root (AI-Studio-Template).
+      # In der CI gibt es sie nicht, also erzeugen wir eine Wegwerf-Keystore.
+      - name: Debug-Keystore für CI erzeugen
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
       - name: Debug-APK bauen
+        if: steps.changes.outputs.code == 'true'
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Unit-Tests ausführen
+        if: steps.changes.outputs.code == 'true'
         run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Lint prüfen
-        run: ./gradlew lintDebug --stacktrace
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          ./gradlew lintDebug --stacktrace || {
+            echo "===== Vollständiger Lint-Bericht ====="
+            cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt || true
+            exit 1
+          }
 
       - name: Debug-APK als Artefakt hochladen
+        if: steps.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: openfuel-debug-apk
@@ -56,7 +104,7 @@ jobs:
           retention-days: 14
 
       - name: Test- und Lint-Berichte hochladen
-        if: always()
+        if: always() && steps.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: berichte
