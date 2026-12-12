@@ -1,0 +1,31 @@
+android:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "app/src/main/**"
+          - "app/build.gradle.kts"
+          - "build.gradle.kts"
+          - "settings.gradle.kts"
+          - "gradle/**"
+
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "app/src/test/**"
+          - "app/src/androidTest/**"
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.md"
+          - "docs/**"
+
+github-actions:
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**"
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "gradle/libs.versions.toml"
+          - "**/build.gradle.kts"
