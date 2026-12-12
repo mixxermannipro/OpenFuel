@@ -1,6 +1,9 @@
 package com.example.data.model
 
+import androidx.annotation.StringRes
+import com.example.R
 import com.squareup.moshi.JsonClass
+import java.io.IOException
 
 enum class AiProvider(
     val displayName: String,
@@ -16,7 +19,7 @@ enum class AiProvider(
     ),
     GROQ(
         displayName = "Groq",
-        subtitle = "Llama & Vision Chat-Modelle (Free Tier)",
+        subtitle = "Llama & Vision Chat (Free Tier)",
         keyCreateUrl = "https://console.groq.com/keys",
         defaultFallbackModel = "llama-3.3-70b-versatile"
     );
@@ -25,6 +28,27 @@ enum class AiProvider(
         fun fromKey(key: String?): AiProvider =
             entries.firstOrNull { it.name == key } ?: GOOGLE
     }
+}
+
+enum class AiErrorKind(@StringRes val messageRes: Int) {
+    MISSING_KEY(R.string.ai_err_missing_key),
+    INVALID_KEY(R.string.ai_err_invalid_key),
+    RATE_LIMIT(R.string.ai_err_rate_limit),
+    EMPTY_RESPONSE(R.string.ai_err_empty),
+    NETWORK(R.string.ai_err_network),
+    OVERLOADED(R.string.ai_err_overloaded)
+}
+
+class AiServiceException(
+    val kind: AiErrorKind,
+    override val message: String = kind.name
+) : IOException(message)
+
+sealed class KeyTestState {
+    data object Idle : KeyTestState()
+    data object Testing : KeyTestState()
+    data class Success(val modelCount: Int) : KeyTestState()
+    data class Failure(val errorKind: AiErrorKind) : KeyTestState()
 }
 
 @JsonClass(generateAdapter = true)
@@ -47,7 +71,9 @@ data class AiEstimatedItem(
     val sugarPer100g: Double?,
     val saltPer100g: Double?,
     val microsPer100g: MicroNutrients,
-    val matchedLocalDb: Boolean = false
+    val matchedLocalDb: Boolean = false,
+    val fromLabelScan: Boolean = false,
+    val fromUserCorrection: Boolean = false
 ) {
     val factor: Double get() = portionGrams / 100.0
     val totalKcal: Double get() = kcalPer100g * factor
@@ -58,13 +84,21 @@ data class AiEstimatedItem(
     val totalSugar: Double? get() = sugarPer100g?.times(factor)
     val totalSalt: Double? get() = saltPer100g?.times(factor)
     val totalMicros: MicroNutrients get() = microsPer100g.scaled(factor)
+
+    val resolvedSource: FoodSource
+        get() = when {
+            fromLabelScan -> FoodSource.LABEL
+            matchedLocalDb -> FoodSource.LOCAL_DB
+            else -> FoodSource.AI
+        }
 }
 
 data class AiEstimationResult(
     val items: List<AiEstimatedItem>,
     val durationSeconds: Double,
     val providerUsed: AiProvider,
-    val modelUsed: String
+    val modelUsed: String,
+    val assumptions: List<String> = emptyList()
 ) {
     val totalKcal: Double get() = items.sumOf { it.totalKcal }
     val totalProtein: Double get() = items.sumOf { it.totalProtein }
@@ -97,5 +131,26 @@ sealed class AiEstimationState {
         val progress: Float
     ) : AiEstimationState()
     data class Success(val result: AiEstimationResult) : AiEstimationState()
-    data class Error(val message: String, val elapsedSeconds: Double) : AiEstimationState()
+    data class Error(
+        val message: String,
+        val elapsedSeconds: Double,
+        val errorKind: AiErrorKind? = null
+    ) : AiEstimationState()
+}
+
+data class MealSuggestion(
+    val title: String,
+    val description: String,
+    val portionGrams: Double,
+    val kcal: Int,
+    val proteinG: Int,
+    val carbsG: Int,
+    val fatG: Int
+)
+
+sealed class MacroCoachState {
+    data object Idle : MacroCoachState()
+    data object Loading : MacroCoachState()
+    data class Success(val suggestions: List<MealSuggestion>) : MacroCoachState()
+    data class Error(val message: String, val errorKind: AiErrorKind? = null) : MacroCoachState()
 }

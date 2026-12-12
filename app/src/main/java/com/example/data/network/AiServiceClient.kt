@@ -5,11 +5,15 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import com.example.data.local.AiCorrectionEntity
 import com.example.data.local.LocalProductCatalog
+import com.example.data.model.AiErrorKind
 import com.example.data.model.AiEstimatedItem
 import com.example.data.model.AiEstimationResult
 import com.example.data.model.AiModelInfo
 import com.example.data.model.AiProvider
+import com.example.data.model.AiServiceException
+import com.example.data.model.MealSuggestion
 import com.example.data.model.MicroNutrients
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -22,6 +26,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -35,15 +41,23 @@ class AiServiceClient(
         .build()
 ) {
 
-    /**
-     * Fetches live Free-Tier models directly from Google AI Studio or Groq.
-     */
     suspend fun fetchFreeTierModels(provider: AiProvider, apiKey: String): Result<List<AiModelInfo>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                when (provider) {
-                    AiProvider.GOOGLE -> fetchGoogleFreeModels(apiKey)
-                    AiProvider.GROQ -> fetchGroqFreeModels(apiKey)
+                if (apiKey.isBlank()) throw AiServiceException(AiErrorKind.MISSING_KEY)
+                try {
+                    when (provider) {
+                        AiProvider.GOOGLE -> fetchGoogleFreeModels(apiKey)
+                        AiProvider.GROQ -> fetchGroqFreeModels(apiKey)
+                    }
+                } catch (e: AiServiceException) {
+                    throw e
+                } catch (e: UnknownHostException) {
+                    throw AiServiceException(AiErrorKind.NETWORK, e.message.orEmpty())
+                } catch (e: SocketTimeoutException) {
+                    throw AiServiceException(AiErrorKind.NETWORK, e.message.orEmpty())
+                } catch (e: IOException) {
+                    throw AiServiceException(AiErrorKind.NETWORK, e.message.orEmpty())
                 }
             }
         }
@@ -56,7 +70,7 @@ class AiServiceClient(
 
         httpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) {
-                throw IOException("Google AI Studio Fehler (${res.code}): Key oder Netzwerk prüfen.")
+                throw mapHttpError(res.code)
             }
             val body = res.body?.string().orEmpty()
             val root = JSONObject(body)
@@ -65,11 +79,9 @@ class AiServiceClient(
             val result = mutableListOf<AiModelInfo>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val rawName = obj.optString("name", "")
-                val id = rawName.removePrefix("models/")
+                val id = obj.optString("name", "").removePrefix("models/")
                 val lower = id.lowercase()
 
-                // Check generateContent support
                 val methods = obj.optJSONArray("supportedGenerationMethods")
                 var supportsGenerate = false
                 if (methods != null) {
@@ -82,7 +94,6 @@ class AiServiceClient(
                 }
                 if (!supportsGenerate) continue
 
-                // Strictly filter to Google AI Studio Free Tier models: Gemini Flash / Flash-Lite / Gemma
                 val isFreeFamily = (lower.contains("gemini") && lower.contains("flash")) ||
                     lower.startsWith("gemma")
                 val isExcluded = lower.contains("tts") ||
@@ -102,7 +113,6 @@ class AiServiceClient(
                 }
             }
 
-            // Sort newest flash models first
             return result.sortedWith(
                 compareByDescending<AiModelInfo> { it.id.contains("2.5-flash") && !it.id.contains("lite") }
                     .thenByDescending { it.id.contains("2.5-flash-lite") }
@@ -122,7 +132,7 @@ class AiServiceClient(
 
         httpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) {
-                throw IOException("Groq Fehler (${res.code}): Key oder Netzwerk prüfen.")
+                throw mapHttpError(res.code)
             }
             val body = res.body?.string().orEmpty()
             val root = JSONObject(body)
@@ -133,11 +143,9 @@ class AiServiceClient(
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("id", "").trim()
                 if (id.isBlank()) continue
-                val active = obj.optBoolean("active", true)
-                if (!active) continue
+                if (!obj.optBoolean("active", true)) continue
 
                 val lower = id.lowercase()
-                // Strictly chat/vision models only (exclude Whisper, TTS, Guard, PlayAI, Orpheus)
                 val isNonChat = lower.contains("whisper") ||
                     lower.contains("tts") ||
                     lower.contains("guard") ||
@@ -149,8 +157,7 @@ class AiServiceClient(
                 if (isNonChat) continue
 
                 val vision = lower.contains("vision") || lower.contains("scout") || lower.contains("maverick")
-                val label = id.substringAfterLast("/")
-                result.add(AiModelInfo(id = id, displayName = label, supportsVision = vision))
+                result.add(AiModelInfo(id = id, displayName = id.substringAfterLast("/"), supportsVision = vision))
             }
 
             return result.sortedWith(
@@ -162,80 +169,66 @@ class AiServiceClient(
         }
     }
 
-    /**
-     * Estimates calories, macros, and 20 micronutrients per 100 g for text and/or photo input.
-     * Automatic retry on transient rate-limit / overload errors (429, 500, 502, 503, 504).
-     * Cross-matches recognized German supermarket / bakery products against the local JSON DB.
-     */
     suspend fun estimateMeal(
         provider: AiProvider,
         modelId: String,
         apiKey: String,
         userText: String,
         photoUri: Uri?,
+        isLabelScan: Boolean = false,
+        correctionLookup: suspend (String) -> AiCorrectionEntity? = { null },
         onPhase: (String, Float) -> Unit
     ): AiEstimationResult = withContext(Dispatchers.IO) {
         val startNs = System.nanoTime()
-
-        // 1. Check if pure text directly matches a single known local product cleanly (saves tokens!)
         val trimmedText = userText.trim()
-        if (photoUri == null && trimmedText.isNotBlank()) {
-            onPhase("Lokale Supermarkt-Datenbank wird geprüft…", 0.16f)
-            val localExact = tryDirectLocalMatch(trimmedText)
+
+        if (!isLabelScan && photoUri == null && trimmedText.isNotBlank()) {
+            onPhase("1/3 · Local DB…", 0.16f)
+            val localExact = tryDirectLocalMatch(trimmedText, correctionLookup)
             if (localExact != null) {
                 val elapsed = (System.nanoTime() - startNs) / 1_000_000_000.0
                 return@withContext AiEstimationResult(
                     items = listOf(localExact),
                     durationSeconds = elapsed.coerceAtLeast(0.1),
                     providerUsed = provider,
-                    modelUsed = "Lokale Produktdatenbank"
+                    modelUsed = "Local DB",
+                    assumptions = emptyList()
                 )
             }
         }
 
-        // 2. Prepare image if provided
         val jpegBase64: String? = if (photoUri != null) {
-            onPhase("Foto wird komprimiert…", 0.25f)
-            encodeResizedJpegBase64(photoUri)
+            onPhase("1/3 · Image…", 0.25f)
+            encodeResizedJpegBase64(photoUri, maxSide = if (isLabelScan) 1400 else 1024)
+        } else null
+
+        val systemPrompt = if (isLabelScan) LABEL_SCAN_SYSTEM_PROMPT else SYSTEM_PROMPT
+        val promptText = if (isLabelScan) {
+            if (trimmedText.isNotBlank()) "Lies die Nährwerttabelle je 100 g exakt vom Foto ab. Zusatzinfo: $trimmedText. Nur JSON."
+            else "Lies die Nährwerttabelle je 100 g exakt vom Etikett-Foto ab. Nur JSON."
         } else {
-            null
+            buildUserPrompt(trimmedText, hasImage = jpegBase64 != null)
         }
 
-        // 3. Call provider with automatic retry on transient overload / rate-limit errors
-        val retryDelaysMs = longArrayOf(1800L, 3500L, 5500L)
-        var lastError: Exception? = null
-        var rawJsonResponse: String? = null
+        val rawJsonResponse = executeWithRetry(
+            provider = provider,
+            modelId = modelId,
+            apiKey = apiKey,
+            systemPrompt = systemPrompt,
+            promptText = promptText,
+            jpegBase64 = jpegBase64,
+            onPhase = onPhase
+        )
 
-        for (attempt in 0..retryDelaysMs.size) {
-            try {
-                if (attempt == 0) {
-                    onPhase("Anfrage an ${provider.displayName} läuft…", 0.55f)
-                } else {
-                    onPhase("Neuer Versuch (${attempt}/${retryDelaysMs.size}) bei ${provider.displayName}…", 0.62f)
-                }
-                rawJsonResponse = when (provider) {
-                    AiProvider.GOOGLE -> callGoogleGemini(apiKey, modelId, trimmedText, jpegBase64)
-                    AiProvider.GROQ -> callGroqChat(apiKey, modelId, trimmedText, jpegBase64)
-                }
-                break
-            } catch (e: RetryableAiException) {
-                lastError = e
-                if (attempt < retryDelaysMs.size) {
-                    val waitSec = (retryDelaysMs[attempt] / 1000.0)
-                    onPhase("Kurz überlastet (${e.code}) – warte ${"%.1f".format(waitSec)} s…", 0.48f)
-                    delay(retryDelaysMs[attempt])
-                } else {
-                    throw IOException("Anbieter nach mehreren Versuchen überlastet (${e.code}). Bitte gleich nochmal tippen.")
-                }
-            }
-        }
+        onPhase("3/3 · Verify…", 0.88f)
 
-        val jsonText = rawJsonResponse ?: throw (lastError ?: IOException("Keine Antwort erhalten."))
-        onPhase("Nährwerte & Supermarkt-Abgleich…", 0.88f)
-
-        val items = parseAndEnrichItems(jsonText)
+        val (items, assumptions) = parseAndEnrichItems(
+            rawResponse = rawJsonResponse,
+            isLabelScan = isLabelScan,
+            correctionLookup = correctionLookup
+        )
         if (items.isEmpty()) {
-            throw IOException("Keine erkennbaren Lebensmittel in der Antwort gefunden.")
+            throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
         }
 
         val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
@@ -243,17 +236,122 @@ class AiServiceClient(
             items = items,
             durationSeconds = elapsedSec,
             providerUsed = provider,
-            modelUsed = modelId
+            modelUsed = modelId,
+            assumptions = if (isLabelScan) emptyList() else assumptions
         )
     }
 
-    private suspend fun tryDirectLocalMatch(input: String): AiEstimatedItem? {
-        // Only short-circuit if the user typed a single known product without commas/"und"
+    suspend fun suggestMealsForRemainingMacros(
+        provider: AiProvider,
+        modelId: String,
+        apiKey: String,
+        remainingKcal: Int,
+        remainingProteinG: Int,
+        remainingCarbsG: Int,
+        remainingFatG: Int,
+        languageCode: String = "de"
+    ): List<MealSuggestion> = withContext(Dispatchers.IO) {
+        val langHint = when (languageCode) {
+            "en" -> "Answer in English."
+            "es" -> "Responde en español."
+            "fr" -> "Réponds en français."
+            "it" -> "Rispondi in italiano."
+            "tr" -> "Türkçe yanıt ver."
+            else -> "Antworte auf Deutsch."
+        }
+        val prompt = """
+Remaining budget today: ${remainingKcal.coerceAtLeast(0)} kcal, Protein ${remainingProteinG.coerceAtLeast(0)} g, Carbs ${remainingCarbsG.coerceAtLeast(0)} g, Fat ${remainingFatG.coerceAtLeast(0)} g.
+Give exactly 3 practical everyday meal or snack ideas that fit the remaining budget well. $langHint
+JSON only, no prose:
+{"suggestions":[{"title":"string","description":"string (max 90 chars)","portion_g":number,"kcal":number,"protein_g":number,"carbs_g":number,"fat_g":number}]}
+        """.trimIndent()
+
+        val raw = executeWithRetry(
+            provider = provider,
+            modelId = modelId,
+            apiKey = apiKey,
+            systemPrompt = "You are a calm nutrition planner. Output strictly valid JSON.",
+            promptText = prompt,
+            jpegBase64 = null,
+            onPhase = { _, _ -> }
+        )
+        val root = runCatching { JSONObject(extractJsonObject(raw)) }
+            .getOrElse { throw AiServiceException(AiErrorKind.EMPTY_RESPONSE) }
+        val arr = root.optJSONArray("suggestions") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val title = o.optString("title").trim()
+                if (title.isBlank()) continue
+                add(
+                    MealSuggestion(
+                        title = title,
+                        description = o.optString("description").trim(),
+                        portionGrams = o.optDouble("portion_g", 250.0).coerceAtLeast(20.0),
+                        kcal = o.optInt("kcal", 0).coerceAtLeast(0),
+                        proteinG = o.optInt("protein_g", 0).coerceAtLeast(0),
+                        carbsG = o.optInt("carbs_g", 0).coerceAtLeast(0),
+                        fatG = o.optInt("fat_g", 0).coerceAtLeast(0)
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun executeWithRetry(
+        provider: AiProvider,
+        modelId: String,
+        apiKey: String,
+        systemPrompt: String,
+        promptText: String,
+        jpegBase64: String?,
+        onPhase: (String, Float) -> Unit
+    ): String {
+        val retryDelaysMs = longArrayOf(1800L, 3500L, 5500L)
+        var lastError: Exception? = null
+        for (attempt in 0..retryDelaysMs.size) {
+            try {
+                if (attempt == 0) {
+                    onPhase("2/3 · ${provider.displayName}…", 0.55f)
+                } else {
+                    onPhase("Retry ${attempt}/${retryDelaysMs.size} · ${provider.displayName}…", 0.62f)
+                }
+                return when (provider) {
+                    AiProvider.GOOGLE -> callGoogleGemini(apiKey, modelId, systemPrompt, promptText, jpegBase64)
+                    AiProvider.GROQ -> callGroqChat(apiKey, modelId, systemPrompt, promptText, jpegBase64)
+                }
+            } catch (e: RetryableAiException) {
+                lastError = e
+                if (attempt < retryDelaysMs.size) {
+                    val waitSec = retryDelaysMs[attempt] / 1000.0
+                    onPhase("HTTP ${e.code} · ${"%.1f".format(waitSec)} s…", 0.48f)
+                    delay(retryDelaysMs[attempt])
+                } else {
+                    val kind = if (e.code == 429) AiErrorKind.RATE_LIMIT else AiErrorKind.OVERLOADED
+                    throw AiServiceException(kind)
+                }
+            } catch (e: AiServiceException) {
+                throw e
+            } catch (e: UnknownHostException) {
+                throw AiServiceException(AiErrorKind.NETWORK, e.message.orEmpty())
+            } catch (e: SocketTimeoutException) {
+                throw AiServiceException(AiErrorKind.NETWORK, e.message.orEmpty())
+            } catch (e: IOException) {
+                throw AiServiceException(AiErrorKind.NETWORK, e.message.orEmpty())
+            }
+        }
+        throw (lastError ?: AiServiceException(AiErrorKind.EMPTY_RESPONSE))
+    }
+
+    private suspend fun tryDirectLocalMatch(
+        input: String,
+        correctionLookup: suspend (String) -> AiCorrectionEntity?
+    ): AiEstimatedItem? {
         val lower = input.lowercase()
-        if (lower.contains(",") || lower.contains(" und ") || lower.contains(" + ") || lower.contains(" mit ")) {
+        if (lower.contains(",") || lower.contains(" und ") || lower.contains(" and ") || lower.contains(" + ") || lower.contains(" mit ")) {
             return null
         }
-        val qtyRegex = Regex("^(\\d+(?:[.,]\\d+)?)\\s*(g|ml|x|stück)?\\s+(.+)$", RegexOption.IGNORE_CASE)
+        val qtyRegex = Regex("^(\\d+(?:[.,]\\d+)?)\\s*(g|ml|x|stück|pcs)?\\s+(.+)$", RegexOption.IGNORE_CASE)
         val match = qtyRegex.find(input)
         val queryName: String
         val explicitGrams: Double?
@@ -274,6 +372,28 @@ class AiServiceClient(
             queryName = input
             explicitGrams = null
             countMultiplier = 1.0
+        }
+
+        // Check user's remembered correction first
+        val learned = correctionLookup(queryName)
+        if (learned != null) {
+            val grams = explicitGrams ?: (learned.preferredGrams * countMultiplier)
+            return AiEstimatedItem(
+                id = UUID.randomUUID().toString(),
+                name = learned.displayName,
+                brand = "",
+                portionGrams = grams,
+                kcalPer100g = learned.kcalPer100g,
+                proteinPer100g = learned.proteinPer100g,
+                carbsPer100g = learned.carbsPer100g,
+                fatPer100g = learned.fatPer100g,
+                fiberPer100g = null,
+                sugarPer100g = null,
+                saltPer100g = null,
+                microsPer100g = MicroNutrients.EMPTY,
+                matchedLocalDb = false,
+                fromUserCorrection = true
+            )
         }
 
         val local = localCatalog.matchForAiItem(queryName, null) ?: return null
@@ -298,19 +418,17 @@ class AiServiceClient(
     private fun callGoogleGemini(
         apiKey: String,
         modelId: String,
-        userText: String,
+        systemPrompt: String,
+        promptText: String,
         jpegBase64: String?
     ): String {
         val parts = JSONArray()
-        val promptText = buildUserPrompt(userText, hasImage = jpegBase64 != null)
         parts.put(JSONObject().put("text", promptText))
         if (jpegBase64 != null) {
             parts.put(
                 JSONObject().put(
                     "inline_data",
-                    JSONObject()
-                        .put("mime_type", "image/jpeg")
-                        .put("data", jpegBase64)
+                    JSONObject().put("mime_type", "image/jpeg").put("data", jpegBase64)
                 )
             )
         }
@@ -318,32 +436,21 @@ class AiServiceClient(
         val isGemma = modelId.lowercase().startsWith("gemma")
         val payload = JSONObject().apply {
             if (isGemma) {
-                // Gemma models prefer system instructions prepended into the user turn
                 val combined = JSONArray().apply {
-                    put(JSONObject().put("text", "$SYSTEM_PROMPT\n\n$promptText"))
+                    put(JSONObject().put("text", "$systemPrompt\n\n$promptText"))
                     if (jpegBase64 != null) {
                         put(
                             JSONObject().put(
                                 "inline_data",
-                                JSONObject()
-                                    .put("mime_type", "image/jpeg")
-                                    .put("data", jpegBase64)
+                                JSONObject().put("mime_type", "image/jpeg").put("data", jpegBase64)
                             )
                         )
                     }
                 }
                 put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", combined)))
-                put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("temperature", 0.1)
-                        .put("maxOutputTokens", 1800)
-                )
+                put("generationConfig", JSONObject().put("temperature", 0.1).put("maxOutputTokens", 1800))
             } else {
-                put(
-                    "system_instruction",
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT)))
-                )
+                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                 put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
                 put(
                     "generationConfig",
@@ -356,53 +463,42 @@ class AiServiceClient(
         }
 
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
-        val req = Request.Builder()
-            .url(url)
-            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+        val req = Request.Builder().url(url).post(payload.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
 
         httpClient.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (res.code in RETRYABLE_CODES) {
-                throw RetryableAiException(res.code, "HTTP ${res.code}")
-            }
-            if (!res.isSuccessful) {
-                val errMsg = extractErrorMessage(body)
-                throw IOException("Google AI Studio (${res.code}): $errMsg")
-            }
-            val root = JSONObject(body)
-            val candidates = root.optJSONArray("candidates") ?: throw IOException("Leere Antwort von Gemini.")
-            val first = candidates.optJSONObject(0) ?: throw IOException("Kein Ergebnis von Gemini.")
-            val content = first.optJSONObject("content") ?: throw IOException("Kein Inhalt von Gemini.")
-            val resParts = content.optJSONArray("parts") ?: throw IOException("Keine Daten von Gemini.")
-            return buildString {
+            if (res.code in RETRYABLE_CODES) throw RetryableAiException(res.code, "HTTP ${res.code}")
+            if (!res.isSuccessful) throw mapHttpError(res.code)
+            val root = runCatching { JSONObject(body) }.getOrElse { throw AiServiceException(AiErrorKind.EMPTY_RESPONSE) }
+            val candidates = root.optJSONArray("candidates") ?: throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
+            val resParts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                ?: throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
+            val text = buildString {
                 for (i in 0 until resParts.length()) {
                     append(resParts.optJSONObject(i)?.optString("text", "").orEmpty())
                 }
             }
+            if (text.isBlank()) throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
+            return text
         }
     }
 
     private fun callGroqChat(
         apiKey: String,
         modelId: String,
-        userText: String,
+        systemPrompt: String,
+        promptText: String,
         jpegBase64: String?
     ): String {
-        val promptText = buildUserPrompt(userText, hasImage = jpegBase64 != null)
         val messages = JSONArray()
-        messages.put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-
+        messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         if (jpegBase64 != null) {
             val contentArr = JSONArray().apply {
                 put(JSONObject().put("type", "text").put("text", promptText))
                 put(
                     JSONObject()
                         .put("type", "image_url")
-                        .put(
-                            "image_url",
-                            JSONObject().put("url", "data:image/jpeg;base64,$jpegBase64")
-                        )
+                        .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$jpegBase64"))
                 )
             }
             messages.put(JSONObject().put("role", "user").put("content", contentArr))
@@ -426,57 +522,41 @@ class AiServiceClient(
 
         httpClient.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (res.code in RETRYABLE_CODES) {
-                throw RetryableAiException(res.code, "HTTP ${res.code}")
-            }
-            if (!res.isSuccessful) {
-                val errMsg = extractErrorMessage(body)
-                throw IOException("Groq (${res.code}): $errMsg")
-            }
-            val root = JSONObject(body)
-            val choices = root.optJSONArray("choices") ?: throw IOException("Leere Antwort von Groq.")
-            val message = choices.optJSONObject(0)?.optJSONObject("message")
-                ?: throw IOException("Kein Ergebnis von Groq.")
-            return message.optString("content", "")
+            if (res.code in RETRYABLE_CODES) throw RetryableAiException(res.code, "HTTP ${res.code}")
+            if (!res.isSuccessful) throw mapHttpError(res.code)
+            val root = runCatching { JSONObject(body) }.getOrElse { throw AiServiceException(AiErrorKind.EMPTY_RESPONSE) }
+            val choices = root.optJSONArray("choices") ?: throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
+            val text = choices.optJSONObject(0)?.optJSONObject("message")?.optString("content", "").orEmpty()
+            if (text.isBlank()) throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
+            return text
         }
     }
 
-    private suspend fun parseAndEnrichItems(rawResponse: String): List<AiEstimatedItem> {
-        val cleanJson = extractJsonObject(rawResponse)
-        val root = JSONObject(cleanJson)
+    private suspend fun parseAndEnrichItems(
+        rawResponse: String,
+        isLabelScan: Boolean,
+        correctionLookup: suspend (String) -> AiCorrectionEntity?
+    ): Pair<List<AiEstimatedItem>, List<String>> {
+        val root = runCatching { JSONObject(extractJsonObject(rawResponse)) }
+            .getOrElse { throw AiServiceException(AiErrorKind.EMPTY_RESPONSE) }
         val arr = root.optJSONArray("items") ?: JSONArray()
+        val assumptionsArr = root.optJSONArray("assumptions")
+        val assumptions = buildList {
+            if (assumptionsArr != null) {
+                for (i in 0 until assumptionsArr.length()) {
+                    val s = assumptionsArr.optString(i).trim()
+                    if (s.isNotBlank()) add(s)
+                }
+            }
+        }
 
         val result = mutableListOf<AiEstimatedItem>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            val name = obj.optString("name", "").trim()
+            val name = obj.optString("name", "").trim().ifBlank { if (isLabelScan) "Produkt" else "" }
             if (name.isBlank()) continue
             val brand = obj.optString("brand", "").trim()
-            val portionG = obj.optDouble("portion_g", 100.0)
-                .takeIf { !it.isNaN() && it > 0.0 } ?: 100.0
-
-            // Cross-check with bundled German supermarket/bakery DB first!
-            val localMatch = localCatalog.matchForAiItem(name, brand.ifBlank { null })
-            if (localMatch != null) {
-                result.add(
-                    AiEstimatedItem(
-                        id = UUID.randomUUID().toString(),
-                        name = localMatch.name,
-                        brand = "${localMatch.brand} · ${localMatch.market}",
-                        portionGrams = portionG,
-                        kcalPer100g = localMatch.kcal,
-                        proteinPer100g = localMatch.protein,
-                        carbsPer100g = localMatch.carbs,
-                        fatPer100g = localMatch.fat,
-                        fiberPer100g = localMatch.fiber,
-                        sugarPer100g = localMatch.sugar,
-                        saltPer100g = localMatch.salt,
-                        microsPer100g = localMatch.micros,
-                        matchedLocalDb = true
-                    )
-                )
-                continue
-            }
+            val portionG = obj.optDouble("portion_g", 100.0).takeIf { !it.isNaN() && it > 0.0 } ?: 100.0
 
             val mObj = obj.optJSONObject("micros_100g") ?: obj.optJSONObject("micros")
             val micros = MicroNutrients(
@@ -502,6 +582,56 @@ class AiServiceClient(
                 selenUg = mObj?.optNullableDouble("selen_ug")
             )
 
+            // 1. Apply saved user correction if available (for meal estimates)
+            if (!isLabelScan) {
+                val learned = correctionLookup(name)
+                if (learned != null) {
+                    result.add(
+                        AiEstimatedItem(
+                            id = UUID.randomUUID().toString(),
+                            name = learned.displayName,
+                            brand = brand,
+                            portionGrams = portionG,
+                            kcalPer100g = learned.kcalPer100g,
+                            proteinPer100g = learned.proteinPer100g,
+                            carbsPer100g = learned.carbsPer100g,
+                            fatPer100g = learned.fatPer100g,
+                            fiberPer100g = obj.optNullableDouble("fiber_100g"),
+                            sugarPer100g = obj.optNullableDouble("sugar_100g"),
+                            saltPer100g = obj.optNullableDouble("salt_100g"),
+                            microsPer100g = micros,
+                            matchedLocalDb = false,
+                            fromLabelScan = false,
+                            fromUserCorrection = true
+                        )
+                    )
+                    continue
+                }
+
+                // 2. Cross-check verified local German product DB
+                val localMatch = localCatalog.matchForAiItem(name, brand.ifBlank { null })
+                if (localMatch != null) {
+                    result.add(
+                        AiEstimatedItem(
+                            id = UUID.randomUUID().toString(),
+                            name = localMatch.name,
+                            brand = "${localMatch.brand} · ${localMatch.market}",
+                            portionGrams = portionG,
+                            kcalPer100g = localMatch.kcal,
+                            proteinPer100g = localMatch.protein,
+                            carbsPer100g = localMatch.carbs,
+                            fatPer100g = localMatch.fat,
+                            fiberPer100g = localMatch.fiber,
+                            sugarPer100g = localMatch.sugar,
+                            saltPer100g = localMatch.salt,
+                            microsPer100g = localMatch.micros,
+                            matchedLocalDb = true
+                        )
+                    )
+                    continue
+                }
+            }
+
             result.add(
                 AiEstimatedItem(
                     id = UUID.randomUUID().toString(),
@@ -516,17 +646,24 @@ class AiServiceClient(
                     sugarPer100g = obj.optNullableDouble("sugar_100g"),
                     saltPer100g = obj.optNullableDouble("salt_100g"),
                     microsPer100g = micros,
-                    matchedLocalDb = false
+                    matchedLocalDb = false,
+                    fromLabelScan = isLabelScan
                 )
             )
         }
-        return result
+        return result to assumptions
     }
 
-    private fun encodeResizedJpegBase64(uri: Uri): String? {
+    private fun mapHttpError(code: Int): AiServiceException = when (code) {
+        400, 401, 403 -> AiServiceException(AiErrorKind.INVALID_KEY, "HTTP $code")
+        429 -> AiServiceException(AiErrorKind.RATE_LIMIT, "HTTP 429")
+        in 500..599 -> AiServiceException(AiErrorKind.OVERLOADED, "HTTP $code")
+        else -> AiServiceException(AiErrorKind.NETWORK, "HTTP $code")
+    }
+
+    private fun encodeResizedJpegBase64(uri: Uri, maxSide: Int): String? {
         val stream = context.contentResolver.openInputStream(uri) ?: return null
         val original = stream.use { BitmapFactory.decodeStream(it) } ?: return null
-        val maxSide = 1024
         val scale = minOf(maxSide.toFloat() / original.width, maxSide.toFloat() / original.height, 1f)
         val bitmap = if (scale < 1f) {
             Bitmap.createScaledBitmap(
@@ -535,11 +672,9 @@ class AiServiceClient(
                 (original.height * scale).toInt().coerceAtLeast(1),
                 true
             )
-        } else {
-            original
-        }
+        } else original
         val baos = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 82, baos)
         if (bitmap !== original) bitmap.recycle()
         original.recycle()
         return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
@@ -552,23 +687,10 @@ class AiServiceClient(
     }
 
     private fun extractJsonObject(raw: String): String {
-        val cleaned = raw.trim()
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
+        val cleaned = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         val start = cleaned.indexOf('{')
         val end = cleaned.lastIndexOf('}')
-        if (start >= 0 && end > start) return cleaned.substring(start, end + 1)
-        return cleaned
-    }
-
-    private fun extractErrorMessage(body: String): String {
-        return runCatching {
-            val root = JSONObject(body)
-            val err = root.optJSONObject("error")
-            err?.optString("message").takeUnless { it.isNullOrBlank() } ?: body.take(120)
-        }.getOrDefault(body.take(120))
+        return if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
     }
 
     private fun JSONObject.optNullableDouble(key: String): Double? {
@@ -584,7 +706,7 @@ class AiServiceClient(
         private val RETRYABLE_CODES = setOf(429, 500, 502, 503, 504)
 
         val SYSTEM_PROMPT = """
-Du bist eine präzise Nährwert-Engine für den deutschen und bayerischen Markt.
+Du bist eine präzise, ehrliche Nährwert-Engine für den deutschen und bayerischen Markt.
 ANTWORTE AUSSCHLIESSLICH mit gültigem JSON im vorgegebenen Schema. KEIN Fließtext, KEINE Erklärungen, KEIN Markdown.
 Alle Nährwerte streng je 100 g angeben, plus geschätztes Portionsgewicht in Gramm (portion_g).
 Bayerische & deutsche Standardportionen verwenden wenn keine Menge genannt ist:
@@ -594,9 +716,19 @@ Bayerische & deutsche Standardportionen verwenden wenn keine Menge genannt ist:
 - Kaisersemmel/Brötchen: 55 g
 - Halbe Bier: 500 g, Maß Bier: 1000 g
 Bei Markenprodukten (Edeka, Aldi Süd, Lidl, Netto, Norma, deutsche Marken) nur echte Etikett- oder Standard-Datenbankwerte nutzen.
+Versteckte Kalorien wie Bratöl, Butter oder Soßen ehrlich im Feld "assumptions" (Array kurzer Strings) nennen, falls angenommen.
 Unbekannte Werte strikt als null ausgeben, NIEMALS Werte erfinden.
 Exaktes JSON-Schema:
-{"items":[{"name":"string","brand":"string","portion_g":number,"kcal_100g":number,"protein_100g":number,"carbs_100g":number,"fat_100g":number,"fiber_100g":number|null,"sugar_100g":number|null,"salt_100g":number|null,"micros_100g":{"vit_a_ug":number|null,"vit_c_mg":number|null,"vit_d_ug":number|null,"vit_e_mg":number|null,"vit_k_ug":number|null,"vit_b1_mg":number|null,"vit_b2_mg":number|null,"vit_b3_mg":number|null,"vit_b6_mg":number|null,"vit_b12_ug":number|null,"folat_ug":number|null,"calcium_mg":number|null,"eisen_mg":number|null,"magnesium_mg":number|null,"kalium_mg":number|null,"natrium_mg":number|null,"zink_mg":number|null,"phosphor_mg":number|null,"jod_ug":number|null,"selen_ug":number|null}}]}
+{"assumptions":["kurze Annahme zu Öl/Soße/Portion"],"items":[{"name":"string","brand":"string","portion_g":number,"kcal_100g":number,"protein_100g":number,"carbs_100g":number,"fat_100g":number,"fiber_100g":number|null,"sugar_100g":number|null,"salt_100g":number|null,"micros_100g":{"vit_a_ug":number|null,"vit_c_mg":number|null,"vit_d_ug":number|null,"vit_e_mg":number|null,"vit_k_ug":number|null,"vit_b1_mg":number|null,"vit_b2_mg":number|null,"vit_b3_mg":number|null,"vit_b6_mg":number|null,"vit_b12_ug":number|null,"folat_ug":number|null,"calcium_mg":number|null,"eisen_mg":number|null,"magnesium_mg":number|null,"kalium_mg":number|null,"natrium_mg":number|null,"zink_mg":number|null,"phosphor_mg":number|null,"jod_ug":number|null,"selen_ug":number|null}}]}
+        """.trimIndent()
+
+        val LABEL_SCAN_SYSTEM_PROMPT = """
+Du bist ein präziser OCR-Scanner für Nährwert-Etiketten (Nährwerttabellen auf Verpackungen).
+Lies die gedruckten Werte JE 100 g (oder 100 ml) EXAKT vom Foto ab. Nichts schätzen, nichts erfinden.
+Alle nicht auf dem Etikett aufgedruckten Werte MÜSSEN strikt null sein.
+Wenn eine Portionsgröße (z. B. 1 Becher = 200 g) aufgedruckt ist, gib sie als portion_g an, sonst 100.
+ANTWORTE AUSSCHLIESSLICH mit gültigem JSON im selben Schema ohne Fließtext:
+{"assumptions":[],"items":[{"name":"Produktname vom Etikett oder 'Produkt'","brand":"Marke oder ''","portion_g":number,"kcal_100g":number,"protein_100g":number,"carbs_100g":number,"fat_100g":number,"fiber_100g":number|null,"sugar_100g":number|null,"salt_100g":number|null,"micros_100g":{"vit_a_ug":number|null,"vit_c_mg":number|null,"vit_d_ug":number|null,"vit_e_mg":number|null,"vit_k_ug":number|null,"vit_b1_mg":number|null,"vit_b2_mg":number|null,"vit_b3_mg":number|null,"vit_b6_mg":number|null,"vit_b12_ug":number|null,"folat_ug":number|null,"calcium_mg":number|null,"eisen_mg":number|null,"magnesium_mg":number|null,"kalium_mg":number|null,"natrium_mg":number|null,"zink_mg":number|null,"phosphor_mg":number|null,"jod_ug":number|null,"selen_ug":number|null}}]}
         """.trimIndent()
     }
 }

@@ -113,3 +113,45 @@ val KlarKalTypography = Typography(
         fontFeatureSettings = "tnum"
     )
 )
+
+/**
+ * Google Material 3 Expressive emphasized typography:
+ * Higher contrast between bold geometric display/headlines and calm, legible body copy.
+ */
+val ExpressiveTypography = KlarKalTypography.copy(
+    displayLarge = KlarKalTypography.displayLarge.copy(
+        fontSize = 46.sp,
+        lineHeight = 52.sp,
+        letterSpacing = (-1.5).sp
+    ),
+    displayMedium = KlarKalTypography.displayMedium.copy(
+        fontSize = 36.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-1.0).sp
+    ),
+    headlineLarge = KlarKalTypography.headlineLarge.copy(
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.7).sp
+    ),
+    headlineMedium = KlarKalTypography.headlineMedium.copy(
+        fontWeight = FontWeight.Bold,
+        fontSize = 21.sp,
+        lineHeight = 27.sp,
+        letterSpacing = (-0.4).sp
+    ),
+    titleLarge = KlarKalTypography.titleLarge.copy(
+        fontWeight = FontWeight.Bold,
+        fontSize = 18.sp,
+        lineHeight = 23.sp
+    ),
+    titleMedium = KlarKalTypography.titleMedium.copy(
+        fontWeight = FontWeight.Bold,
+        fontSize = 15.5.sp
+    ),
+    labelLarge = KlarKalTypography.labelLarge.copy(
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.1.sp
+    )
+)

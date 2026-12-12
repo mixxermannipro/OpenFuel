@@ -20,6 +20,12 @@ interface FoodEntryDao {
     @Query("SELECT * FROM food_entries WHERE date = :date ORDER BY createdAt ASC")
     fun observeEntriesForDate(date: String): Flow<List<FoodEntryEntity>>
 
+    @Query("SELECT * FROM food_entries ORDER BY date DESC, createdAt ASC")
+    suspend fun getAllEntriesOnce(): List<FoodEntryEntity>
+
+    @Query("SELECT * FROM food_entries WHERE date = :date ORDER BY createdAt ASC")
+    suspend fun getEntriesForDateOnce(date: String): List<FoodEntryEntity>
+
     @Query("SELECT * FROM food_entries WHERE date = :date AND mealType = :mealType ORDER BY createdAt ASC")
     suspend fun getEntriesForDateAndMeal(date: String, mealType: String): List<FoodEntryEntity>
 
@@ -59,8 +65,11 @@ interface DailyActivityDao {
     @Query("SELECT * FROM daily_activity WHERE date = :date")
     fun observeActivity(date: String): Flow<DailyActivityEntity?>
 
-    @Query("SELECT * FROM daily_activity WHERE date >= :fromDate")
-    fun observeActivitiesSince(fromDate: String): Flow<List<DailyActivityEntity>>
+    @Query("SELECT * FROM daily_activity WHERE date = :date")
+    suspend fun getActivityOnce(date: String): DailyActivityEntity?
+
+    @Query("SELECT * FROM daily_activity ORDER BY date DESC")
+    suspend fun getAllOnce(): List<DailyActivityEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(activity: DailyActivityEntity)
@@ -70,6 +79,9 @@ interface DailyActivityDao {
 interface WeightLogDao {
     @Query("SELECT * FROM weight_logs ORDER BY date ASC")
     fun observeAllWeights(): Flow<List<WeightLogEntity>>
+
+    @Query("SELECT * FROM weight_logs ORDER BY date ASC")
+    suspend fun getAllWeightsOnce(): List<WeightLogEntity>
 
     @Query("SELECT * FROM weight_logs ORDER BY date DESC LIMIT 1")
     fun observeLatestWeight(): Flow<WeightLogEntity?>
@@ -101,6 +113,9 @@ interface FavoriteFoodDao {
     @Query("SELECT * FROM favorite_foods ORDER BY lastUsedAt DESC LIMIT 30")
     fun observeRecents(): Flow<List<FavoriteFoodEntity>>
 
+    @Query("SELECT * FROM favorite_foods ORDER BY lastUsedAt DESC")
+    suspend fun getAllOnce(): List<FavoriteFoodEntity>
+
     @Query("SELECT * FROM favorite_foods WHERE name = :name AND brand = :brand LIMIT 1")
     suspend fun findByNameAndBrand(name: String, brand: String): FavoriteFoodEntity?
 
@@ -110,3 +125,58 @@ interface FavoriteFoodDao {
     @Query("UPDATE favorite_foods SET isFavorite = :isFav WHERE id = :id")
     suspend fun setFavorite(id: Long, isFav: Boolean)
 }
+
+@Dao
+interface RecipeDao {
+    @Query("SELECT * FROM recipes ORDER BY createdAt DESC")
+    fun observeRecipes(): Flow<List<RecipeEntity>>
+
+    @Query("SELECT * FROM recipes ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<RecipeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(recipe: RecipeEntity): Long
+
+    @Query("DELETE FROM recipes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface RestDayDao {
+    @Query("SELECT date FROM rest_days ORDER BY date DESC")
+    fun observeRestDates(): Flow<List<String>>
+
+    @Query("SELECT date FROM rest_days")
+    suspend fun getAllOnce(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(restDay: RestDayEntity)
+
+    @Query("DELETE FROM rest_days WHERE date = :date")
+    suspend fun deleteByDate(date: String)
+}
+
+@Dao
+interface DailyWaterDao {
+    @Query("SELECT * FROM daily_water WHERE date = :date")
+    fun observeWater(date: String): Flow<DailyWaterEntity?>
+
+    @Query("SELECT * FROM daily_water WHERE date = :date")
+    suspend fun getWaterOnce(date: String): DailyWaterEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(water: DailyWaterEntity)
+}
+
+@Dao
+interface AiCorrectionDao {
+    @Query("SELECT * FROM ai_corrections ORDER BY updatedAt DESC")
+    suspend fun getAllOnce(): List<AiCorrectionEntity>
+
+    @Query("SELECT * FROM ai_corrections WHERE normalizedName = :normalizedName LIMIT 1")
+    suspend fun findByNormalizedName(normalizedName: String): AiCorrectionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(correction: AiCorrectionEntity)
+}
+

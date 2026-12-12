@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "KlarKal"
+rootProject.name = "OpenFuel"
 
 include(":app")

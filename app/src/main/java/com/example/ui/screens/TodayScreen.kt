@@ -6,17 +6,19 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,21 +31,33 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BreakfastDining
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DinnerDining
+import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LunchDining
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,21 +67,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.local.AppPreferencesState
 import com.example.data.local.FoodEntryEntity
+import com.example.data.model.FoodSource
 import com.example.data.model.MealType
+import com.example.data.repository.NutritionRepository
 import com.example.domain.DailyNutritionTargets
 import com.example.ui.components.AnimatedIntText
+import com.example.ui.components.HapticEngine
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.StaggeredGlassAppear
 import com.example.ui.components.springClickable
+import com.example.ui.i18n.LocalAppFormatting
+import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.viewmodel.TodayUiState
-import java.text.NumberFormat
-import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -78,6 +99,8 @@ enum class BreakdownSheetType {
 @Composable
 fun TodayScreen(
     state: TodayUiState,
+    appPreferences: AppPreferencesState,
+    isOnline: Boolean,
     listState: LazyListState,
     onPrevDay: () -> Unit,
     onNextDay: () -> Unit,
@@ -85,11 +108,28 @@ fun TodayScreen(
     onOpenBreakdown: (BreakdownSheetType) -> Unit,
     onAddToMeal: (MealType) -> Unit,
     onCopyYesterday: (MealType) -> Unit,
-    onDeleteEntry: (Long) -> Unit,
+    onCopyFullDay: () -> Unit,
+    onToggleRestDay: () -> Unit,
+    onEditEntry: (FoodEntryEntity) -> Unit,
+    onDeleteEntry: (FoodEntryEntity) -> Unit,
     onOpenMicrosDetail: () -> Unit,
+    onOpenMacroCoach: () -> Unit,
+    onToggleFasting: () -> Unit,
+    onAddWater: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
+    val fmt = LocalAppFormatting.current
+    val todayIso = remember(state.date) { NutritionRepository.todayIso() }
+    val yesterdayIso = remember(todayIso) { NutritionRepository.offsetDate(todayIso, -1) }
+    val localizedDateTitle = fmt.formatShortDate(
+        isoDate = state.date,
+        todayIso = todayIso,
+        yesterdayIso = yesterdayIso,
+        todayWord = tr(R.string.today),
+        yesterdayWord = tr(R.string.yesterday)
+    )
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LazyColumn(
         state = listState,
@@ -100,10 +140,33 @@ fun TodayScreen(
             start = 16.dp,
             end = 16.dp,
             top = 8.dp,
-            bottom = 128.dp
+            bottom = navBottomPadding + 148.dp
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Honest offline indicator pill when device is offline
+        if (!isOnline) {
+            item(key = "offline_pill") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(glass.subtleFill)
+                        .border(0.75.dp, glass.border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = glass.textSecondary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = tr(R.string.offline_banner),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.textSecondary
+                    )
+                }
+            }
+        }
+
         // Compact Date Header
         item(key = "header") {
             Row(
@@ -113,16 +176,20 @@ fun TodayScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = state.dateLabel,
+                        text = localizedDateTitle,
                         style = MaterialTheme.typography.headlineLarge,
-                        color = glass.textPrimary
+                        color = glass.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Fett verlieren ohne Muskelverlust",
+                        text = tr(R.string.goal_tagline),
                         style = MaterialTheme.typography.bodySmall,
-                        color = glass.textSecondary
+                        color = glass.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -130,14 +197,14 @@ fun TodayScreen(
                     if (!state.isToday) {
                         Box(
                             modifier = Modifier
-                                .padding(end = 6.dp)
+                                .padding(end = 4.dp)
                                 .springClickable(RoundedCornerShape(14.dp), onClick = onJumpToday)
                                 .background(glass.mintContainer)
-                                .border(0.75.dp, glass.mint.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
+                                .border(0.75.dp, glass.mint.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "Heute",
+                                text = tr(R.string.today),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = glass.mint
                             )
@@ -146,12 +213,12 @@ fun TodayScreen(
                     IconButton(
                         onClick = onPrevDay,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("today_prev_day")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = "Vorheriger Tag",
+                            contentDescription = tr(R.string.prev_day),
                             tint = glass.textPrimary
                         )
                     }
@@ -159,12 +226,12 @@ fun TodayScreen(
                         onClick = onNextDay,
                         enabled = !state.isToday,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("today_next_day")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Nächster Tag",
+                            contentDescription = tr(R.string.next_day),
                             tint = if (state.isToday) glass.textTertiary else glass.textPrimary
                         )
                     }
@@ -174,17 +241,152 @@ fun TodayScreen(
 
         // Hero Calorie Ring + Macro Bar + 3 Colored Macro Tiles
         item(key = "hero_ring") {
-            StaggeredGlassAppear(index = 0) {
-                CalorieHeroCard(state = state)
+            CalorieHeroCard(state = state)
+        }
+
+        // Breakdown Bar: Verbrauch | Defizit/Aufbau › | Aktiv › | Essensziel (customizable)
+        if (appPreferences.showBreakdownBar) {
+            item(key = "breakdown_bar") {
+                BreakdownStrip(
+                    targets = state.targets,
+                    steps = if (appPreferences.healthConnectEnabled && appPreferences.showStepsStrip) state.activity.steps else 0,
+                    usingHealthConnect = appPreferences.showStepsStrip && state.usingHealthConnectActive,
+                    hasActiveConflict = state.hasActiveCaloriesConflict,
+                    onOpen = onOpenBreakdown
+                )
             }
         }
 
-        // Breakdown Bar: Verbrauch | Defizit/Aufbau › | Aktiv › | Ziel
-        item(key = "breakdown_bar") {
-            StaggeredGlassAppear(index = 1) {
-                BreakdownStrip(
-                    targets = state.targets,
-                    onOpen = onOpenBreakdown
+        // Compact Day Utilities: Copy Full Day + Rest Day + single "Was kann ich noch essen?" (customizable)
+        val showMacroCoachCard = appPreferences.showMacroCoach && state.remainingKcal >= 150
+        if (appPreferences.showQuickActions || showMacroCoachCard) {
+            item(key = "day_utilities") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (appPreferences.showQuickActions) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .springClickable(RoundedCornerShape(16.dp), onClick = onCopyFullDay)
+                                    .background(glass.surface)
+                                    .border(0.75.dp, glass.border, RoundedCornerShape(16.dp))
+                                    .testTag("today_copy_full_day")
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = glass.textSecondary, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = tr(R.string.copy_full_day),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .springClickable(RoundedCornerShape(16.dp), onClick = onToggleRestDay)
+                                    .background(if (state.isRestDay) glass.mintContainer else glass.surface)
+                                    .border(
+                                        0.75.dp,
+                                        if (state.isRestDay) glass.mint.copy(alpha = 0.45f) else glass.border,
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                    .testTag("today_rest_day_toggle")
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SelfImprovement,
+                                    contentDescription = null,
+                                    tint = if (state.isRestDay) glass.mint else glass.textSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (state.isRestDay) tr(R.string.rest_day_active) else tr(R.string.mark_rest_day),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (state.isRestDay) glass.mint else glass.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Single "Was kann ich noch essen?" card (only on TodayScreen, customizable)
+                    if (showMacroCoachCard) {
+                        LiquidGlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("today_macro_coach_btn"),
+                            cornerRadius = 18.dp,
+                            onClick = onOpenMacroCoach,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = glass.protein,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = tr(R.string.what_can_i_eat),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = glass.textPrimary
+                                    )
+                                    Text(
+                                        text = tr(R.string.what_can_i_eat_sub),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = glass.textSecondary,
+                                        maxLines = 2
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = glass.textTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Optional Fasting Timer Module (strictly OFF by default)
+        if (appPreferences.fastingEnabled) {
+            item(key = "optional_fasting") {
+                FastingTimerCard(
+                    startMillis = appPreferences.fastingStartMillis,
+                    targetHours = appPreferences.fastingTargetHours,
+                    onToggle = onToggleFasting
+                )
+            }
+        }
+
+        // Optional Water Tracker Module (strictly OFF by default)
+        if (appPreferences.waterEnabled) {
+            item(key = "optional_water") {
+                WaterTrackerCard(
+                    waterMl = state.waterMl,
+                    goalMl = appPreferences.waterGoalMl,
+                    onAddWater = onAddWater
                 )
             }
         }
@@ -192,30 +394,29 @@ fun TodayScreen(
         // Meals: Frühstück, Mittagessen, Abendessen, Snacks
         item(key = "meals_title") {
             Text(
-                text = "Mahlzeiten",
+                text = tr(R.string.meals_section),
                 style = MaterialTheme.typography.titleLarge,
                 color = glass.textPrimary,
                 modifier = Modifier.padding(top = 4.dp, start = 4.dp)
             )
         }
 
-        MealType.entries.forEachIndexed { idx, meal ->
+        MealType.entries.forEach { meal ->
             item(key = "meal_${meal.name}") {
-                StaggeredGlassAppear(index = 2 + idx) {
-                    MealGlassCard(
-                        mealType = meal,
-                        entries = state.entriesByMeal[meal].orEmpty(),
-                        onAdd = { onAddToMeal(meal) },
-                        onCopyYesterday = { onCopyYesterday(meal) },
-                        onDeleteEntry = onDeleteEntry
-                    )
-                }
+                MealGlassCard(
+                    mealType = meal,
+                    entries = state.entriesByMeal[meal].orEmpty(),
+                    onAdd = { onAddToMeal(meal) },
+                    onCopyYesterday = { onCopyYesterday(meal) },
+                    onEditEntry = onEditEntry,
+                    onDeleteEntry = onDeleteEntry
+                )
             }
         }
 
-        // Daily Micronutrients Summary (No water tracker)
-        item(key = "micros_summary") {
-            StaggeredGlassAppear(index = 6) {
+        // Daily Micronutrients Summary (customizable in Homescreen settings)
+        if (appPreferences.showMicronutrients) {
+            item(key = "micros_summary") {
                 MicronutrientsSummaryCard(
                     state = state,
                     onClick = onOpenMicrosDetail
@@ -228,12 +429,13 @@ fun TodayScreen(
 @Composable
 private fun CalorieHeroCard(state: TodayUiState) {
     val glass = LocalGlassTokens.current
+    val fmt = LocalAppFormatting.current
     val targetKcal = state.targets.targetKcal.coerceAtLeast(1)
     val isOver = state.remainingKcal < 0
     val rawProgress = (state.eatenKcal.toFloat() / targetKcal.toFloat()).coerceIn(0f, 1f)
     val animatedSweep by animateFloatAsState(
         targetValue = rawProgress * 360f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessLow),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
         label = "ringSweep"
     )
     val ringColor = if (isOver) glass.warning else glass.mint
@@ -250,7 +452,6 @@ private fun CalorieHeroCard(state: TodayUiState) {
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Precision Calorie Ring (no glow, no gradient)
             Box(
                 modifier = Modifier.size(196.dp),
                 contentAlignment = Alignment.Center
@@ -288,16 +489,16 @@ private fun CalorieHeroCard(state: TodayUiState) {
                         value = abs(state.remainingKcal),
                         style = MaterialTheme.typography.displayLarge,
                         color = if (isOver) glass.warning else glass.textPrimary,
-                        format = { formatDeInt(it) }
+                        format = { fmt.formatInt(it) }
                     )
                     Text(
-                        text = if (isOver) "kcal drüber" else "kcal übrig",
+                        text = if (isOver) tr(R.string.kcal_over) else tr(R.string.kcal_remaining),
                         style = MaterialTheme.typography.labelLarge,
                         color = if (isOver) glass.warning else glass.textSecondary
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "${formatDeInt(state.eatenKcal)} / ${formatDeInt(targetKcal)} kcal",
+                        text = tr(R.string.kcal_eaten_of_target, fmt.formatInt(state.eatenKcal), fmt.formatInt(targetKcal)),
                         style = MaterialTheme.typography.labelSmall,
                         color = glass.textTertiary
                     )
@@ -306,7 +507,6 @@ private fun CalorieHeroCard(state: TodayUiState) {
 
             Spacer(Modifier.height(18.dp))
 
-            // Segmented Macro Bar
             MacroSegmentedBar(
                 proteinG = state.eatenProtein,
                 carbsG = state.eatenCarbs,
@@ -316,13 +516,12 @@ private fun CalorieHeroCard(state: TodayUiState) {
 
             Spacer(Modifier.height(14.dp))
 
-            // 3 Colored Macro Tiles: Protein, Kohlenhydrate, Fett (g & %)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MacroTile(
-                    label = "Protein",
+                    label = tr(R.string.macro_protein),
                     eatenG = state.eatenProtein.roundToInt(),
                     targetG = state.targets.proteinTargetG,
                     accent = glass.protein,
@@ -330,7 +529,7 @@ private fun CalorieHeroCard(state: TodayUiState) {
                     modifier = Modifier.weight(1f)
                 )
                 MacroTile(
-                    label = "Kohlenhydr.",
+                    label = tr(R.string.macro_carbs),
                     eatenG = state.eatenCarbs.roundToInt(),
                     targetG = state.targets.carbsTargetG,
                     accent = glass.carbs,
@@ -338,7 +537,7 @@ private fun CalorieHeroCard(state: TodayUiState) {
                     modifier = Modifier.weight(1f)
                 )
                 MacroTile(
-                    label = "Fett",
+                    label = tr(R.string.macro_fat),
                     eatenG = state.eatenFat.roundToInt(),
                     targetG = state.targets.fatTargetG,
                     accent = glass.fat,
@@ -365,17 +564,17 @@ fun MacroSegmentedBar(
 
     val pRatio by animateFloatAsState(
         targetValue = if (sum > 0.0) (pKcal / sum).toFloat() else 0.34f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
         label = "pRatio"
     )
     val cRatio by animateFloatAsState(
         targetValue = if (sum > 0.0) (cKcal / sum).toFloat() else 0.33f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
         label = "cRatio"
     )
     val fRatio by animateFloatAsState(
         targetValue = if (sum > 0.0) (fKcal / sum).toFloat() else 0.33f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
         label = "fRatio"
     )
 
@@ -387,35 +586,16 @@ fun MacroSegmentedBar(
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (sum <= 0.0) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(glass.ringTrack)
-            )
+            Box(modifier = Modifier.fillMaxSize().background(glass.ringTrack))
         } else {
             if (pRatio > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .weight(pRatio.coerceAtLeast(0.02f))
-                        .fillMaxSize()
-                        .background(glass.protein)
-                )
+                Box(modifier = Modifier.weight(pRatio.coerceAtLeast(0.02f)).fillMaxSize().background(glass.protein))
             }
             if (cRatio > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .weight(cRatio.coerceAtLeast(0.02f))
-                        .fillMaxSize()
-                        .background(glass.carbs)
-                )
+                Box(modifier = Modifier.weight(cRatio.coerceAtLeast(0.02f)).fillMaxSize().background(glass.carbs))
             }
             if (fRatio > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .weight(fRatio.coerceAtLeast(0.02f))
-                        .fillMaxSize()
-                        .background(glass.fat)
-                )
+                Box(modifier = Modifier.weight(fRatio.coerceAtLeast(0.02f)).fillMaxSize().background(glass.fat))
             }
         }
     }
@@ -451,10 +631,11 @@ fun MacroTile(
                 style = MaterialTheme.typography.labelSmall,
                 color = accent,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
             Text(
-                text = "$pct %",
+                text = "$pct%",
                 style = MaterialTheme.typography.labelSmall,
                 color = accent,
                 fontWeight = FontWeight.Bold
@@ -484,17 +665,22 @@ fun MacroTile(
 @Composable
 private fun BreakdownStrip(
     targets: DailyNutritionTargets,
+    steps: Int,
+    usingHealthConnect: Boolean,
+    hasActiveConflict: Boolean,
     onOpen: (BreakdownSheetType) -> Unit
 ) {
     val glass = LocalGlassTokens.current
-    val deltaLabel = when {
-        targets.calorieDelta < 0 -> "Defizit"
-        targets.calorieDelta > 0 -> "Aufbau"
-        else -> "Erhalt"
+    val fmt = LocalAppFormatting.current
+    val deltaLabel = if (targets.calorieDelta > 0) {
+        tr(R.string.breakdown_surplus)
+    } else {
+        tr(R.string.breakdown_deficit)
     }
-    val deltaText = when {
-        targets.calorieDelta > 0 -> "+${formatDeInt(targets.calorieDelta)}"
-        else -> formatDeInt(targets.calorieDelta)
+    val deltaText = if (targets.calorieDelta > 0) {
+        "+${fmt.formatInt(targets.calorieDelta)}"
+    } else {
+        fmt.formatInt(targets.calorieDelta)
     }
 
     LiquidGlassCard(
@@ -504,49 +690,89 @@ private fun BreakdownStrip(
         cornerRadius = 20.dp,
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BreakdownCell(
-                title = "Verbrauch",
-                value = formatDeInt(targets.baseConsumptionKcal),
-                showChevron = false,
-                valueColor = glass.textPrimary,
-                testTag = "breakdown_consumption",
-                onClick = { onOpen(BreakdownSheetType.CONSUMPTION) },
-                modifier = Modifier.weight(1f)
-            )
-            VerticalHairline()
-            BreakdownCell(
-                title = deltaLabel,
-                value = deltaText,
-                showChevron = true,
-                valueColor = if (targets.calorieDelta <= 0) glass.mint else glass.carbs,
-                testTag = "breakdown_delta",
-                onClick = { onOpen(BreakdownSheetType.DELTA) },
-                modifier = Modifier.weight(1f)
-            )
-            VerticalHairline()
-            BreakdownCell(
-                title = "Aktiv",
-                value = "+${formatDeInt(targets.activeCalories)}",
-                showChevron = true,
-                valueColor = glass.protein,
-                testTag = "breakdown_active",
-                onClick = { onOpen(BreakdownSheetType.ACTIVE) },
-                modifier = Modifier.weight(1f)
-            )
-            VerticalHairline()
-            BreakdownCell(
-                title = "Ziel",
-                value = formatDeInt(targets.targetKcal),
-                showChevron = false,
-                valueColor = if (targets.isCappedAtMax) glass.carbs else glass.textPrimary,
-                testTag = "breakdown_target",
-                onClick = { onOpen(BreakdownSheetType.TARGET) },
-                modifier = Modifier.weight(1f)
-            )
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BreakdownCell(
+                    title = tr(R.string.breakdown_consumption),
+                    value = fmt.formatInt(targets.baseConsumptionKcal),
+                    showChevron = false,
+                    valueColor = glass.textPrimary,
+                    testTag = "breakdown_consumption",
+                    onClick = { onOpen(BreakdownSheetType.CONSUMPTION) },
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalHairline()
+                BreakdownCell(
+                    title = deltaLabel,
+                    value = deltaText,
+                    showChevron = true,
+                    valueColor = if (targets.calorieDelta <= 0) glass.mint else glass.carbs,
+                    testTag = "breakdown_delta",
+                    onClick = { onOpen(BreakdownSheetType.DELTA) },
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalHairline()
+                BreakdownCell(
+                    title = tr(R.string.breakdown_active),
+                    value = "+${fmt.formatInt(targets.activeCalories)}",
+                    showChevron = true,
+                    showConflictDot = hasActiveConflict,
+                    valueColor = if (hasActiveConflict) glass.carbs else glass.protein,
+                    testTag = "breakdown_active",
+                    onClick = { onOpen(BreakdownSheetType.ACTIVE) },
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalHairline()
+                BreakdownCell(
+                    title = tr(R.string.breakdown_target),
+                    value = fmt.formatInt(targets.targetKcal),
+                    showChevron = false,
+                    valueColor = if (targets.isCappedAtMax) glass.carbs else glass.textPrimary,
+                    testTag = "breakdown_target",
+                    onClick = { onOpen(BreakdownSheetType.TARGET) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (steps > 0 || usingHealthConnect || hasActiveConflict) {
+                HorizontalDivider(
+                    color = glass.divider.copy(alpha = 0.6f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .springClickable(RoundedCornerShape(10.dp)) { onOpen(BreakdownSheetType.ACTIVE) }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.DirectionsWalk, contentDescription = null, tint = glass.protein, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = when {
+                                hasActiveConflict -> tr(R.string.hc_conflict_title)
+                                steps > 0 -> tr(R.string.steps_today, fmt.formatInt(steps))
+                                else -> "${tr(R.string.health_connect)} · ${tr(R.string.hc_connected)}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasActiveConflict) glass.carbs else glass.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = if (usingHealthConnect) tr(R.string.health_connect) else tr(R.string.source_manual),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.textTertiary
+                    )
+                }
+            }
         }
     }
 }
@@ -570,7 +796,8 @@ private fun BreakdownCell(
     valueColor: Color,
     testTag: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showConflictDot: Boolean = false
 ) {
     val glass = LocalGlassTokens.current
     Column(
@@ -583,11 +810,21 @@ private fun BreakdownCell(
         verticalArrangement = Arrangement.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showConflictDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(glass.carbs)
+                )
+                Spacer(Modifier.width(3.dp))
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
                 color = glass.textSecondary,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (showChevron) {
                 Icon(
@@ -609,15 +846,160 @@ private fun BreakdownCell(
 }
 
 @Composable
+private fun FastingTimerCard(
+    startMillis: Long?,
+    targetHours: Int,
+    onToggle: () -> Unit
+) {
+    val glass = LocalGlassTokens.current
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startMillis) {
+        while (startMillis != null) {
+            nowMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
+    val elapsedMs = if (startMillis != null) (nowMs - startMillis).coerceAtLeast(0L) else 0L
+    val elapsedHours = (elapsedMs / 3_600_000L).toInt()
+    val elapsedMins = ((elapsedMs % 3_600_000L) / 60_000L).toInt()
+    val reachedGoal = startMillis != null && elapsedHours >= targetHours
+
+    LiquidGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(glass.carbsContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Timer, contentDescription = null, tint = glass.carbs, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(tr(R.string.fasting_timer), style = MaterialTheme.typography.titleSmall, color = glass.textPrimary)
+                Text(
+                    text = when {
+                        startMillis == null -> tr(R.string.fasting_ready, targetHours)
+                        reachedGoal -> tr(R.string.fasting_goal_reached, elapsedHours, elapsedMins)
+                        else -> tr(R.string.fasting_running, elapsedHours, elapsedMins, targetHours)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (reachedGoal) glass.mint else glass.textSecondary
+                )
+            }
+            val view = LocalView.current
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .springClickable(RoundedCornerShape(12.dp), enableHaptic = false) {
+                        HapticEngine.confirm(view)
+                        onToggle()
+                    }
+                    .background(if (startMillis != null) glass.warningContainer else glass.carbsContainer)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (startMillis != null) tr(R.string.fasting_stop) else tr(R.string.fasting_start),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (startMillis != null) glass.warning else glass.carbs
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaterTrackerCard(
+    waterMl: Int,
+    goalMl: Int,
+    onAddWater: (Int) -> Unit
+) {
+    val glass = LocalGlassTokens.current
+    val fmt = LocalAppFormatting.current
+    val view = LocalView.current
+    LiquidGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(glass.proteinContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.WaterDrop, contentDescription = null, tint = glass.protein, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(tr(R.string.water_tracker), style = MaterialTheme.typography.titleSmall, color = glass.textPrimary)
+                Text(
+                    text = tr(R.string.water_goal_of, fmt.formatInt(waterMl), fmt.formatInt(goalMl)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glass.protein
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .springClickable(CircleShape, enableHaptic = false) {
+                        HapticEngine.tick(view)
+                        onAddWater(-250)
+                    }
+                    .background(glass.subtleFill)
+                    .border(0.75.dp, glass.border, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Remove, contentDescription = "-250 ml", tint = glass.textSecondary, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .springClickable(RoundedCornerShape(12.dp), enableHaptic = false) {
+                        HapticEngine.majorTick(view)
+                        onAddWater(250)
+                    }
+                    .background(glass.proteinContainer)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+250 ml", style = MaterialTheme.typography.labelMedium, color = glass.protein)
+            }
+        }
+    }
+}
+
+@Composable
 private fun MealGlassCard(
     mealType: MealType,
     entries: List<FoodEntryEntity>,
     onAdd: () -> Unit,
     onCopyYesterday: () -> Unit,
-    onDeleteEntry: (Long) -> Unit
+    onEditEntry: (FoodEntryEntity) -> Unit,
+    onDeleteEntry: (FoodEntryEntity) -> Unit
 ) {
     val glass = LocalGlassTokens.current
+    val fmt = LocalAppFormatting.current
     val totalKcal = entries.sumOf { it.calories }.roundToInt()
+    val mealTitle = mealLabelLocalized(mealType)
+    val pShort = tr(R.string.macro_protein_short)
+    val cShort = tr(R.string.macro_carbs_short)
+    val fShort = tr(R.string.macro_fat_short)
 
     LiquidGlassCard(
         modifier = Modifier
@@ -635,7 +1017,7 @@ private fun MealGlassCard(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.06f)),
+                        .background(glass.subtleFill),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -648,23 +1030,23 @@ private fun MealGlassCard(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = mealType.label,
+                        text = mealTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = glass.textPrimary
                     )
                     Text(
-                        text = if (entries.isEmpty()) "Noch nichts eingetragen" else "${formatDeInt(totalKcal)} kcal · ${entries.size} Einträge",
+                        text = if (entries.isEmpty()) tr(R.string.meal_empty)
+                        else "${fmt.formatInt(totalKcal)} kcal · ${entries.size}",
                         style = MaterialTheme.typography.labelSmall,
                         color = glass.textSecondary
                     )
                 }
 
-                // Compact "Gestern übernehmen" button
                 Row(
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 40.dp)
                         .springClickable(RoundedCornerShape(12.dp), onClick = onCopyYesterday)
-                        .background(Color.White.copy(alpha = 0.05f))
+                        .background(glass.subtleFill)
                         .border(0.75.dp, glass.border, RoundedCornerShape(12.dp))
                         .testTag("copy_yesterday_${mealType.name.lowercase()}")
                         .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -672,13 +1054,13 @@ private fun MealGlassCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.History,
-                        contentDescription = "Gestern übernehmen",
+                        contentDescription = tr(R.string.copy_yesterday),
                         tint = glass.textSecondary,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "Gestern",
+                        text = tr(R.string.copy_yesterday),
                         style = MaterialTheme.typography.labelSmall,
                         color = glass.textSecondary
                     )
@@ -688,7 +1070,7 @@ private fun MealGlassCard(
 
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .springClickable(CircleShape, onClick = onAdd)
                         .background(glass.mintContainer)
                         .border(0.75.dp, glass.mint.copy(alpha = 0.35f), CircleShape)
@@ -697,7 +1079,7 @@ private fun MealGlassCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "${mealType.label} hinzufügen",
+                        contentDescription = "$mealTitle +",
                         tint = glass.mint,
                         modifier = Modifier.size(20.dp)
                     )
@@ -709,22 +1091,47 @@ private fun MealGlassCard(
                 HorizontalDivider(color = glass.divider, thickness = 0.75.dp)
                 Spacer(Modifier.height(6.dp))
                 entries.forEachIndexed { idx, entry ->
+                    val source = FoodSource.fromKey(entry.source)
+                    val isTrustedSource = source == FoodSource.LABEL || source == FoodSource.LOCAL_DB
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 5.dp),
+                            .springClickable(RoundedCornerShape(12.dp)) { onEditEntry(entry) }
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isTrustedSource) glass.mintContainer else glass.subtleFill)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = tr(source.labelRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isTrustedSource) glass.mint else glass.textTertiary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                             Text(
-                                text = entry.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = glass.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${entry.portionGrams.roundToInt()} g · P ${entry.protein.roundToInt()}g · KH ${entry.carbs.roundToInt()}g · F ${entry.fat.roundToInt()}g",
+                                text = "${fmt.formatPortion(entry.portionGrams)} · $pShort ${entry.protein.roundToInt()}g · $cShort ${entry.carbs.roundToInt()}g · $fShort ${entry.fat.roundToInt()}g",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = glass.textSecondary,
                                 maxLines = 1,
@@ -737,13 +1144,17 @@ private fun MealGlassCard(
                             style = MaterialTheme.typography.labelMedium,
                             color = glass.textPrimary
                         )
+                        val deleteView = LocalView.current
                         IconButton(
-                            onClick = { onDeleteEntry(entry.id) },
-                            modifier = Modifier.size(36.dp)
+                            onClick = {
+                                HapticEngine.reject(deleteView)
+                                onDeleteEntry(entry)
+                            },
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Eintrag löschen",
+                                contentDescription = tr(R.string.delete),
                                 tint = glass.textTertiary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -764,6 +1175,7 @@ private fun MicronutrientsSummaryCard(
     onClick: () -> Unit
 ) {
     val glass = LocalGlassTokens.current
+    val fmt = LocalAppFormatting.current
     val rows = state.dailyMicros.toDisplayRows()
     val trackedCount = rows.count { it.value != null && it.value > 0.0 }
     val previewRows = rows.filter { it.value != null && it.value > 0.0 }.take(4)
@@ -798,43 +1210,47 @@ private fun MicronutrientsSummaryCard(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Mikronährstoffe",
+                        text = tr(R.string.micronutrients),
                         style = MaterialTheme.typography.titleMedium,
                         color = glass.textPrimary
                     )
                     Text(
-                        text = "$trackedCount von 20 erfasst · Details ansehen",
+                        text = if (trackedCount == 0) {
+                            tr(R.string.micros_empty_hint)
+                        } else {
+                            tr(R.string.micros_tracked_count, trackedCount)
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = glass.textSecondary
+                        color = glass.textSecondary,
+                        maxLines = 2
                     )
                 }
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "Details öffnen",
+                    contentDescription = null,
                     tint = glass.textSecondary
                 )
             }
 
             Spacer(Modifier.height(12.dp))
 
-            // Ballaststoffe / Zucker / Salz compact strip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MiniStatPill(
-                    label = "Ballaststoffe",
-                    value = state.eatenFiber?.let { "${"%.1f".format(it)} g" } ?: "–",
+                    label = tr(R.string.fiber),
+                    value = state.eatenFiber?.let { "${fmt.formatOneDecimal(it)} g" } ?: "–",
                     modifier = Modifier.weight(1f)
                 )
                 MiniStatPill(
-                    label = "Zucker",
-                    value = state.eatenSugar?.let { "${"%.1f".format(it)} g" } ?: "–",
+                    label = tr(R.string.sugar),
+                    value = state.eatenSugar?.let { "${fmt.formatOneDecimal(it)} g" } ?: "–",
                     modifier = Modifier.weight(1f)
                 )
                 MiniStatPill(
-                    label = "Salz",
-                    value = state.eatenSalt?.let { "${"%.1f".format(it)} g" } ?: "–",
+                    label = tr(R.string.salt),
+                    value = state.eatenSalt?.let { "${fmt.formatOneDecimal(it)} g" } ?: "–",
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -890,15 +1306,18 @@ private fun MiniStatPill(label: String, value: String, modifier: Modifier = Modi
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.04f))
+            .background(glass.subtleFill)
             .border(0.75.dp, glass.border, RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = glass.textTertiary, maxLines = 1)
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = glass.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(2.dp))
         Text(text = value, style = MaterialTheme.typography.labelLarge, color = glass.textPrimary, maxLines = 1)
     }
 }
+
+@Composable
+fun mealLabelLocalized(mealType: MealType): String = tr(mealType.labelRes)
 
 private fun mealIcon(mealType: MealType): ImageVector = when (mealType) {
     MealType.FRUEHSTUECK -> Icons.Rounded.BreakfastDining
@@ -906,5 +1325,3 @@ private fun mealIcon(mealType: MealType): ImageVector = when (mealType) {
     MealType.ABENDESSEN -> Icons.Rounded.DinnerDining
     MealType.SNACKS -> Icons.Rounded.Cookie
 }
-
-fun formatDeInt(value: Int): String = NumberFormat.getIntegerInstance(Locale.GERMANY).format(value)

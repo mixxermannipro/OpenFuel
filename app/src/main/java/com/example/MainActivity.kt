@@ -1,15 +1,15 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,19 +20,15 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,11 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -57,11 +50,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.FoodEntryEntity
 import com.example.data.model.AiProvider
 import com.example.data.model.MealType
 import com.example.ui.components.AppTab
+import com.example.ui.components.DisplayRefreshRateHelper
 import com.example.ui.components.LiquidGlassNavBar
 import com.example.ui.components.springClickable
+import com.example.ui.i18n.ProvideAppLocalization
+import com.example.ui.i18n.tr
 import com.example.ui.screens.AddFoodChooserSheet
 import com.example.ui.screens.AddFoodMode
 import com.example.ui.screens.AiEstimationSheet
@@ -69,73 +66,170 @@ import com.example.ui.screens.ApiKeyVaultSheet
 import com.example.ui.screens.BarcodeCameraOverlay
 import com.example.ui.screens.BreakdownDetailSheet
 import com.example.ui.screens.BreakdownSheetType
+import com.example.ui.screens.EditFoodEntrySheet
 import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.MacroCoachSheet
 import com.example.ui.screens.ManualEntrySheet
 import com.example.ui.screens.MicronutrientsDetailSheet
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.RecipesScreen
 import com.example.ui.screens.SearchBarcodeSheet
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.WeightEntrySheet
-import com.example.ui.theme.KlarKalTheme
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.OpenFuelTheme
 import com.example.ui.viewmodel.MainViewModel
+import com.example.widget.OpenFuelWidgetProvider
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private val openAddSignal = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(OpenFuelWidgetProvider.EXTRA_OPEN_ADD, false) == true) {
+            openAddSignal.intValue++
+        }
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
         )
+        DisplayRefreshRateHelper.enableHighRefreshRate(this)
         setContent {
-            KlarKalTheme {
-                KlarKalApp()
+            val vm: MainViewModel = viewModel()
+            val prefs by vm.appPreferences.collectAsStateWithLifecycle()
+
+            OpenFuelTheme(
+                themeMode = prefs.themeMode,
+                designStyle = prefs.designStyle,
+                accentColor = prefs.accentColor
+            ) {
+                val isDark = LocalGlassTokens.current.isDark
+                LaunchedEffect(isDark) {
+                    if (isDark) {
+                        enableEdgeToEdge(
+                            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        )
+                    } else {
+                        enableEdgeToEdge(
+                            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+                            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        )
+                    }
+                }
+                ProvideAppLocalization(language = prefs.language, units = prefs.units) {
+                    OpenFuelApp(
+                        viewModel = vm,
+                        widgetOpenAddSignal = openAddSignal.intValue
+                    )
+                }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        DisplayRefreshRateHelper.enableHighRefreshRate(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(OpenFuelWidgetProvider.EXTRA_OPEN_ADD, false)) {
+            openAddSignal.intValue++
         }
     }
 }
 
 @Composable
-private fun KlarKalApp(
-    viewModel: MainViewModel = viewModel()
+private fun OpenFuelApp(
+    viewModel: MainViewModel,
+    widgetOpenAddSignal: Int
 ) {
     val glass = LocalGlassTokens.current
 
+    val onboardingGate by viewModel.onboardingGate.collectAsStateWithLifecycle()
+    val appPreferences by viewModel.appPreferences.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val todayState by viewModel.todayUiState.collectAsStateWithLifecycle()
     val historyState by viewModel.historyUiState.collectAsStateWithLifecycle()
+    val recipes by viewModel.recipes.collectAsStateWithLifecycle()
     val aiSettings by viewModel.aiSettings.collectAsStateWithLifecycle()
+    val aiDraft by viewModel.aiDraft.collectAsStateWithLifecycle()
     val vaultSummary by viewModel.vaultSummary.collectAsStateWithLifecycle()
+    val keyTestState by viewModel.keyTestState.collectAsStateWithLifecycle()
     val localProductCount by viewModel.localProductCount.collectAsStateWithLifecycle()
     val isRefreshingModels by viewModel.isRefreshingModels.collectAsStateWithLifecycle()
+    val healthStatus by viewModel.healthConnectStatus.collectAsStateWithLifecycle()
+    val isSyncingHealth by viewModel.isSyncingHealthConnect.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
     val scannedProduct by viewModel.scannedProduct.collectAsStateWithLifecycle()
+    val lastBarcodeNotFound by viewModel.lastBarcodeNotFound.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val recents by viewModel.recents.collectAsStateWithLifecycle()
     val aiState by viewModel.aiState.collectAsStateWithLifecycle()
+    val macroCoachState by viewModel.macroCoachState.collectAsStateWithLifecycle()
+    val undoCandidate by viewModel.undoEntryCandidate.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+
+    // Instant local startup with zero spinner
+    if (!onboardingGate.loaded) {
+        Box(modifier = Modifier.fillMaxSize().background(glass.canvas))
+        return
+    }
+
+    if (onboardingGate.needsOnboarding) {
+        OnboardingScreen(
+            onComplete = { profile, units ->
+                viewModel.completeOnboarding(profile, units)
+            }
+        )
+        return
+    }
 
     var currentTab by remember { mutableStateOf(AppTab.HEUTE) }
     var slideDirection by remember { mutableIntStateOf(1) }
     var chromeVisible by remember { mutableStateOf(true) }
+    var isDockAddMenuOpen by remember { mutableStateOf(false) }
 
-    // Scroll states per tab so each tab preserves its scroll position
     val todayListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
+    val recipesListState = rememberLazyListState()
     val profileListState = rememberLazyListState()
 
     // Sheet states
     var breakdownSheet by remember { mutableStateOf<BreakdownSheetType?>(null) }
     var showMicrosSheet by remember { mutableStateOf(false) }
     var showWeightSheet by remember { mutableStateOf(false) }
+    var showMacroCoach by remember { mutableStateOf(false) }
+    var editingEntry by remember { mutableStateOf<FoodEntryEntity?>(null) }
     var vaultSheetProvider by remember { mutableStateOf<AiProvider?>(null) }
     var activeAddMode by remember { mutableStateOf<AddFoodMode?>(null) }
+    var openPhotoInLabelMode by remember { mutableStateOf(false) }
     var selectedMeal by remember { mutableStateOf(MealType.MITTAGESSEN) }
     var showBarcodeScanner by remember { mutableStateOf(false) }
 
-    // Hide floating Liquid Glass bar on scroll down, reveal on scroll up
+    LaunchedEffect(widgetOpenAddSignal) {
+        if (widgetOpenAddSignal > 0) {
+            currentTab = AppTab.HEUTE
+            chromeVisible = true
+            isDockAddMenuOpen = true
+        }
+    }
+
+    BackHandler(enabled = isDockAddMenuOpen || currentTab != AppTab.HEUTE) {
+        if (isDockAddMenuOpen) {
+            isDockAddMenuOpen = false
+        } else if (currentTab != AppTab.HEUTE) {
+            slideDirection = -1
+            currentTab = AppTab.HEUTE
+        }
+    }
+
+    // Hide floating Liquid Glass dock on scroll down, reveal smoothly on scroll up
     val nestedScrollConnection = remember {
         object : NestedScrollConnection {
             private var accumulated = 0f
@@ -145,6 +239,7 @@ private fun KlarKalApp(
                     accumulated += dy
                     if (accumulated < -32f) {
                         chromeVisible = false
+                        isDockAddMenuOpen = false
                         accumulated = 0f
                     }
                 } else if (dy > 4f) {
@@ -185,12 +280,12 @@ private fun KlarKalApp(
             transitionSpec = {
                 val dir = slideDirection
                 (slideInHorizontally(
-                    initialOffsetX = { fullWidth -> (fullWidth * 0.28f * dir).toInt() },
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
+                    initialOffsetX = { fullWidth -> (fullWidth * 0.26f * dir).toInt() },
+                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f)
                 ) + fadeIn(spring(stiffness = 380f))) togetherWith
                     (slideOutHorizontally(
-                        targetOffsetX = { fullWidth -> (-fullWidth * 0.22f * dir).toInt() },
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f)
+                        targetOffsetX = { fullWidth -> (-fullWidth * 0.20f * dir).toInt() },
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 400f)
                     ) + fadeOut(spring(stiffness = 420f)))
             },
             label = "tabContentTransition"
@@ -202,6 +297,8 @@ private fun KlarKalApp(
                 when (tab) {
                     AppTab.HEUTE -> TodayScreen(
                         state = todayState,
+                        appPreferences = appPreferences,
+                        isOnline = isOnline,
                         listState = todayListState,
                         onPrevDay = { viewModel.shiftDate(-1) },
                         onNextDay = { viewModel.shiftDate(1) },
@@ -209,11 +306,21 @@ private fun KlarKalApp(
                         onOpenBreakdown = { breakdownSheet = it },
                         onAddToMeal = { meal ->
                             selectedMeal = meal
+                            openPhotoInLabelMode = false
                             activeAddMode = AddFoodMode.MENU
                         },
                         onCopyYesterday = { viewModel.copyYesterdayMeal(it) },
-                        onDeleteEntry = { viewModel.deleteFoodEntry(it) },
-                        onOpenMicrosDetail = { showMicrosSheet = true }
+                        onCopyFullDay = { viewModel.copyFullDayFromYesterday() },
+                        onToggleRestDay = { viewModel.toggleTodayRestDay() },
+                        onEditEntry = { editingEntry = it },
+                        onDeleteEntry = { viewModel.deleteFoodEntryWithUndo(it) },
+                        onOpenMicrosDetail = { showMicrosSheet = true },
+                        onOpenMacroCoach = {
+                            viewModel.resetMacroCoach()
+                            showMacroCoach = true
+                        },
+                        onToggleFasting = { viewModel.toggleFasting(appPreferences.fastingTargetHours) },
+                        onAddWater = { viewModel.addWater(it) }
                     )
 
                     AppTab.VERLAUF -> HistoryScreen(
@@ -223,17 +330,56 @@ private fun KlarKalApp(
                         onDeleteWeight = { viewModel.deleteWeight(it) }
                     )
 
+                    AppTab.REZEPTE -> RecipesScreen(
+                        recipes = recipes,
+                        searchResults = searchResults,
+                        searchQuery = searchQuery,
+                        listState = recipesListState,
+                        onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                        onSaveRecipe = { viewModel.saveRecipe(it) },
+                        onDeleteRecipe = { viewModel.deleteRecipe(it) },
+                        onLogRecipe = { recipe, meal -> viewModel.logRecipeServing(recipe, meal) }
+                    )
+
                     AppTab.PROFIL -> ProfileScreen(
-                        profile = todayState.profile,
+                        todayState = todayState,
+                        adaptiveInsight = todayState.adaptiveInsight,
+                        appPreferences = appPreferences,
                         aiSettings = aiSettings,
                         vaultSummary = vaultSummary,
+                        keyTestState = keyTestState,
                         localProductCount = localProductCount,
                         isRefreshingModels = isRefreshingModels,
+                        healthConnectStatus = healthStatus,
+                        healthConnectPermissions = viewModel.healthConnect.requiredPermissions,
+                        isSyncingHealthConnect = isSyncingHealth,
                         listState = profileListState,
                         onSaveProfile = { viewModel.saveProfile(it) },
+                        onToggleAdaptive = { viewModel.setAdaptiveEnabled(it) },
+                        onHealthConnectPermissionResult = { viewModel.onHealthConnectPermissionResult(it) },
+                        onDisableHealthConnect = { viewModel.disableHealthConnect() },
+                        onSyncHealthConnect = { viewModel.syncHealthConnectNow(showFeedback = true) },
+                        onUseHealthConnectActive = { viewModel.clearManualActiveOverride() },
+                        onSelectTheme = { viewModel.setThemeMode(it) },
+                        onSelectDesignStyle = { viewModel.setDesignStyle(it) },
+                        onSelectAccentColor = { viewModel.setAccentColor(it) },
+                        onSelectLanguage = { viewModel.setLanguage(it) },
+                        onSelectUnits = { viewModel.setUnits(it) },
+                        onToggleShowBreakdown = { viewModel.setShowBreakdownBar(it) },
+                        onToggleShowSteps = { viewModel.setShowStepsStrip(it) },
+                        onToggleShowQuickActions = { viewModel.setShowQuickActions(it) },
+                        onToggleShowMacroCoach = { viewModel.setShowMacroCoach(it) },
+                        onToggleShowMicros = { viewModel.setShowMicronutrients(it) },
+                        onToggleFasting = { viewModel.setFastingEnabled(it) },
+                        onToggleWater = { viewModel.setWaterEnabled(it) },
+                        onToggleReminders = { viewModel.setRemindersEnabled(it) },
+                        onExportJson = { viewModel.exportJson(it) },
+                        onExportCsv = { viewModel.exportCsv(it) },
+                        onImportJson = { viewModel.importJson(it) },
                         onSelectProvider = { viewModel.selectAiProvider(it) },
                         onSelectModel = { p, m -> viewModel.selectAiModel(p, m) },
                         onRefreshModels = { viewModel.refreshModels(it, force = true) },
+                        onTestKey = { viewModel.testApiKey(it) },
                         onOpenKeySheet = { vaultSheetProvider = it },
                         onDeleteKey = { viewModel.deleteApiKey(it) }
                     )
@@ -241,65 +387,61 @@ private fun KlarKalApp(
             }
         }
 
-        // Floating Plus Button (Liquid Glass) on Today screen
-        val fabVisible = currentTab == AppTab.HEUTE && chromeVisible
-        val fabOffsetY by animateDpAsState(
-            targetValue = if (fabVisible) 0.dp else 110.dp,
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
-            label = "fabHideY"
-        )
-        val fabAlpha by animateFloatAsState(
-            targetValue = if (fabVisible) 1f else 0f,
-            animationSpec = spring(stiffness = 380f),
-            label = "fabHideAlpha"
-        )
-
-        if (currentTab == AppTab.HEUTE) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 18.dp, bottom = 92.dp)
-                    .offset(y = fabOffsetY)
-                    .graphicsLayer { alpha = fabAlpha }
-                    .size(56.dp)
-                    .shadow(
-                        elevation = 16.dp,
-                        shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = 0.55f),
-                        spotColor = Color.Black.copy(alpha = 0.70f)
+        // Undo Delete Floating Liquid Glass Pill above the Dock
+        AnimatedVisibility(
+            visible = undoCandidate != null && !isDockAddMenuOpen,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 96.dp, start = 20.dp, end = 20.dp),
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
+            val candidate = undoCandidate
+            if (candidate != null) {
+                Row(
+                    modifier = Modifier
+                        .shadow(14.dp, RoundedCornerShape(20.dp), ambientColor = glass.shadowAmbient, spotColor = glass.shadowSpot)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(glass.surfaceElevated)
+                        .border(0.75.dp, glass.topHighlight, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = tr(R.string.toast_deleted_entry, candidate.name),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textPrimary
                     )
-                    .springClickable(CircleShape) { activeAddMode = AddFoodMode.MENU }
-                    .background(glass.mint)
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                    .drawWithContent {
-                        drawContent()
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.45f),
-                            start = Offset(size.width * 0.28f, 1.dp.toPx()),
-                            end = Offset(size.width * 0.72f, 1.dp.toPx()),
-                            strokeWidth = 1.dp.toPx()
-                        )
+                    Box(
+                        modifier = Modifier
+                            .springClickable(RoundedCornerShape(10.dp)) { viewModel.undoDeleteEntry() }
+                            .background(glass.mintContainer)
+                            .testTag("undo_delete_button")
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(tr(R.string.undo), style = MaterialTheme.typography.labelMedium, color = glass.mint)
                     }
-                    .testTag("today_plus_fab"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Essen eintragen",
-                    tint = Color(0xFF06160B),
-                    modifier = Modifier.size(28.dp)
-                )
+                }
             }
         }
 
-        // Floating Liquid Glass Pill Bottom Navigation Bar
+        // Floating Liquid Glass Pill Dock with Centered Circular Plus Button & Bouncy 4-Way Menu
         LiquidGlassNavBar(
             selectedTab = currentTab,
             isVisible = chromeVisible,
+            isAddMenuOpen = isDockAddMenuOpen,
             onSelectTab = { newTab, dir ->
                 slideDirection = dir
                 currentTab = newTab
+            },
+            onToggleAddMenu = { isDockAddMenuOpen = !isDockAddMenuOpen },
+            onDismissAddMenu = { isDockAddMenuOpen = false },
+            onPickAddMode = { mode ->
+                isDockAddMenuOpen = false
+                openPhotoInLabelMode = false
+                activeAddMode = mode
             },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
@@ -316,7 +458,7 @@ private fun KlarKalApp(
         ) {
             Box(
                 modifier = Modifier
-                    .shadow(12.dp, RoundedCornerShape(22.dp))
+                    .shadow(12.dp, RoundedCornerShape(22.dp), ambientColor = glass.shadowAmbient, spotColor = glass.shadowSpot)
                     .clip(RoundedCornerShape(22.dp))
                     .background(glass.surfaceElevated)
                     .border(0.75.dp, glass.topHighlight, RoundedCornerShape(22.dp))
@@ -337,7 +479,27 @@ private fun KlarKalApp(
             todayState = todayState,
             onDismiss = { breakdownSheet = null },
             onSaveDelta = { viewModel.updateCalorieDelta(it) },
-            onSaveActive = { viewModel.saveActiveCalories(it) }
+            onSaveActive = { viewModel.saveActiveCalories(it) },
+            onClearManualActiveOverride = { viewModel.clearManualActiveOverride() }
+        )
+
+        EditFoodEntrySheet(
+            entry = editingEntry,
+            onSave = { viewModel.updateFoodEntry(it) },
+            onDelete = { viewModel.deleteFoodEntryWithUndo(it) },
+            onDismiss = { editingEntry = null }
+        )
+
+        MacroCoachSheet(
+            visible = showMacroCoach,
+            todayState = todayState,
+            coachState = macroCoachState,
+            isOnline = isOnline,
+            selectedMeal = selectedMeal,
+            onSelectMeal = { selectedMeal = it },
+            onRunCoach = { viewModel.runMacroCoach() },
+            onLogSuggestion = { idea, meal -> viewModel.logMacroSuggestion(idea, meal) },
+            onDismiss = { showMacroCoach = false }
         )
 
         MicronutrientsDetailSheet(
@@ -350,7 +512,7 @@ private fun KlarKalApp(
             visible = showWeightSheet,
             currentWeightKg = todayState.profile.weightKg,
             onDismiss = { showWeightSheet = false },
-            onSave = { viewModel.logWeight(it) }
+            onSave = { kg, bf -> viewModel.logWeight(kg, bf) }
         )
 
         ApiKeyVaultSheet(
@@ -363,7 +525,10 @@ private fun KlarKalApp(
             visible = activeAddMode == AddFoodMode.MENU,
             selectedMeal = selectedMeal,
             onSelectMeal = { selectedMeal = it },
-            onChooseMode = { mode -> activeAddMode = mode },
+            onChooseMode = { mode ->
+                openPhotoInLabelMode = false
+                activeAddMode = mode
+            },
             onDismiss = { activeAddMode = null }
         )
 
@@ -374,13 +539,21 @@ private fun KlarKalApp(
             results = searchResults,
             favorites = favorites,
             recents = recents,
+            localProductCount = localProductCount,
             isSearching = isSearching,
+            isOnline = isOnline,
             scannedProduct = scannedProduct,
+            lastBarcodeNotFound = lastBarcodeNotFound,
             onSelectMeal = { selectedMeal = it },
             onQueryChange = { viewModel.updateSearchQuery(it) },
             onLookupBarcode = { viewModel.lookupBarcode(it) },
             onOpenCameraScanner = { showBarcodeScanner = true },
+            onOpenLabelScanner = {
+                openPhotoInLabelMode = true
+                activeAddMode = AddFoodMode.PHOTO
+            },
             onClearScanned = { viewModel.clearScannedProduct() },
+            onClearBarcodeNotFound = { viewModel.clearBarcodeNotFound() },
             onAddProduct = { prod, meal, grams, fav ->
                 viewModel.addProductToMeal(prod, meal, grams, fav)
             },
@@ -395,6 +568,9 @@ private fun KlarKalApp(
             visible = activeAddMode == AddFoodMode.MANUAL,
             selectedMeal = selectedMeal,
             onSelectMeal = { selectedMeal = it },
+            onQuickAdd = { meal, kcal, protein, label ->
+                viewModel.addQuickCalorieEntry(meal, kcal, protein, label)
+            },
             onSave = { meal, name, g, kcal, p, c, f, fib, sug, salt, fav ->
                 viewModel.addManualFood(meal, name, g, kcal, p, c, f, fib, sug, salt, fav)
             },
@@ -404,16 +580,26 @@ private fun KlarKalApp(
         AiEstimationSheet(
             visible = activeAddMode == AddFoodMode.PHOTO || activeAddMode == AddFoodMode.WRITE,
             photoMode = activeAddMode == AddFoodMode.PHOTO,
+            initialLabelMode = openPhotoInLabelMode,
             selectedMeal = selectedMeal,
             aiSettings = aiSettings,
             aiState = aiState,
+            aiDraft = aiDraft,
+            hasActiveApiKey = vaultSummary.hasKey(aiSettings.selectedProvider),
+            isOnline = isOnline,
             onSelectMeal = { selectedMeal = it },
-            onStartEstimation = { txt, uri -> viewModel.startAiEstimation(txt, uri) },
+            onSaveDraft = { txt, uri, isLabel -> viewModel.saveAiDraft(txt, uri, isLabel) },
+            onClearDraft = { viewModel.clearAiDraft() },
+            onStartEstimation = { txt, uri, isLabel -> viewModel.startAiEstimation(txt, uri, isLabel) },
             onUpdateItem = { viewModel.updateAiEstimatedItem(it) },
+            onApplyAssumption = { viewModel.applyAiAssumptionDelta(it) },
             onRemoveItem = { viewModel.removeAiEstimatedItem(it) },
             onSaveItems = { viewModel.saveAiEstimatedItems(it) },
             onReset = { viewModel.resetAiState() },
-            onDismiss = { activeAddMode = null }
+            onDismiss = {
+                openPhotoInLabelMode = false
+                activeAddMode = null
+            }
         )
 
         // Fullscreen Camera Barcode Scanner Overlay

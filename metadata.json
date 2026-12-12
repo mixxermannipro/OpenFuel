@@ -1,6 +1,6 @@
 {
-  "name": "KlarKal",
-  "description": "Lokaler Open-Source KI-Kalorientracker auf Deutsch im Liquid-Glass-Design mit Room-Datenbank, deutscher Supermarkt-Produktdatenbank, Barcode-Scanner und eigenem API-Key-Tresor für Gemini & Groq.",
+  "name": "OpenFuel",
+  "description": "Lokaler Open-Source KI-Kalorientracker im Liquid-Glass-Design (Dark/Light/System) mit Health Connect, 6 Sprachen, adaptivem Tagesziel, deutscher Supermarkt-Datenbank, Etikett-Scanner, Rezepten, Homescreen-Widget und lokalem API-Key-Tresor.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

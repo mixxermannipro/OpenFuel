@@ -47,10 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
+import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalGlassTokens
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -168,7 +171,6 @@ fun BarcodeCameraOverlay(
                 }
             )
 
-            // Minimal Apple-like framing reticle
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -179,7 +181,7 @@ fun BarcodeCameraOverlay(
             )
 
             Text(
-                text = "EAN-Barcode in den Rahmen halten",
+                text = tr(R.string.barcode_scanner_hint),
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
                 modifier = Modifier
@@ -199,14 +201,15 @@ fun BarcodeCameraOverlay(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Kamera-Zugriff erforderlich",
+                    text = tr(R.string.scan_barcode),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = glass.textPrimary
+                    color = Color.White
                 )
                 Text(
-                    text = "Für den Barcode-Scanner benötigt KlarKal Zugriff auf die Kamera. Alternativ kannst du den Barcode direkt eintippen.",
+                    text = tr(R.string.camera_permission_needed),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = glass.textSecondary
+                    color = Color.White.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(4.dp))
                 Button(
@@ -214,10 +217,10 @@ fun BarcodeCameraOverlay(
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = glass.mint,
-                        contentColor = Color(0xFF06160B)
+                        contentColor = glass.onAccent
                     )
                 ) {
-                    Text("Kamera erlauben", style = MaterialTheme.typography.labelLarge)
+                    Text(tr(R.string.camera_permission_grant), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -228,13 +231,13 @@ fun BarcodeCameraOverlay(
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(16.dp)
-                .size(44.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.55f))
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
-                contentDescription = "Scanner schließen",
+                contentDescription = tr(R.string.close),
                 tint = Color.White
             )
         }

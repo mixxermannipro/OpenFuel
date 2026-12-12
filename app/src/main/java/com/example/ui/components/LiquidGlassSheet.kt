@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -38,26 +37,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ui.i18n.AppDesignStyle
+import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
-/**
- * Custom Liquid Glass modal bottom sheet with spring slide-in/out and
- * interactive swipe-down-on-handle dismissal.
- */
 @Composable
 fun LiquidGlassSheet(
     visible: Boolean,
@@ -67,20 +69,29 @@ fun LiquidGlassSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val glass = LocalGlassTokens.current
+    val isExpressive = glass.designStyle == AppDesignStyle.MATERIAL_EXPRESSIVE
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val dragOffsetY = remember { Animatable(0f) }
-    val dismissThresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
+    val dismissThresholdPx = with(LocalDensity.current) { 105.dp.toPx() }
+    var crossedDismissThreshold by remember { mutableStateOf(false) }
 
     LaunchedEffect(visible) {
-        if (visible) dragOffsetY.snapTo(0f)
+        if (visible) {
+            dragOffsetY.snapTo(0f)
+            crossedDismissThreshold = false
+        }
     }
 
     if (visible) {
         BackHandler(onBack = onDismiss)
     }
 
+    val specularBrush = remember(glass.specularStart, glass.border, glass.specularEnd) {
+        Brush.linearGradient(listOf(glass.specularStart, glass.border, glass.specularEnd))
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // Dimmed backdrop
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)),
@@ -89,51 +100,71 @@ fun LiquidGlassSheet(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.62f))
+                    .background(Color.Black.copy(alpha = if (glass.isDark) 0.62f else 0.34f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onDismiss
+                        onClick = {
+                            HapticEngine.tick(view)
+                            onDismiss()
+                        }
                     )
             )
         }
 
-        // Sliding Glass Sheet
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(
                 initialOffsetY = { it },
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f)
+                animationSpec = spring(dampingRatio = if (isExpressive) 0.66f else 0.72f, stiffness = 360f)
             ) + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
             exit = slideOutVertically(
                 targetOffsetY = { it },
                 animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
             ) + fadeOut(spring(stiffness = Spring.StiffnessMedium))
         ) {
-            val shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+            val shape = if (isExpressive) {
+                RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+            } else {
+                RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+            }
             Column(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxWidth()
-                    .heightIn(max = 680.dp)
-                    .offset { IntOffset(0, dragOffsetY.value.roundToInt().coerceAtLeast(0)) }
+                    .heightIn(max = 720.dp)
+                    .graphicsLayer {
+                        translationY = dragOffsetY.value.coerceAtLeast(0f)
+                        shadowElevation = if (isExpressive) 12.dp.toPx() else 22.dp.toPx()
+                        this.shape = shape
+                        clip = true
+                        ambientShadowColor = glass.shadowAmbient
+                        spotShadowColor = glass.shadowSpot
+                    }
                     .clip(shape)
                     .background(glass.surfaceElevated)
-                    .border(0.75.dp, glass.border, shape)
+                    .then(
+                        if (!isExpressive) {
+                            Modifier.border(0.9.dp, specularBrush, shape)
+                        } else {
+                            Modifier.border(0.6.dp, glass.border, shape)
+                        }
+                    )
                     .drawWithContent {
                         drawContent()
-                        drawLine(
-                            color = glass.topHighlight,
-                            start = Offset(28.dp.toPx(), 0.75.dp.toPx()),
-                            end = Offset(size.width - 28.dp.toPx(), 0.75.dp.toPx()),
-                            strokeWidth = 1.dp.toPx()
-                        )
+                        if (!isExpressive && glass.topHighlight != Color.Transparent) {
+                            drawLine(
+                                color = glass.topHighlight,
+                                start = Offset(32.dp.toPx(), 0.9.dp.toPx()),
+                                end = Offset(size.width - 32.dp.toPx(), 0.9.dp.toPx()),
+                                strokeWidth = 1.1.dp.toPx()
+                            )
+                        }
                     }
                     .imePadding()
                     .navigationBarsPadding()
             ) {
-                // Drag Handle + Header (swipe down here to dismiss)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -142,26 +173,34 @@ fun LiquidGlassSheet(
                                 onDragEnd = {
                                     scope.launch {
                                         if (dragOffsetY.value > dismissThresholdPx) {
+                                            HapticEngine.tick(view)
                                             onDismiss()
                                         } else {
                                             dragOffsetY.animateTo(
                                                 0f,
-                                                spring(dampingRatio = 0.7f, stiffness = 420f)
+                                                spring(dampingRatio = 0.65f, stiffness = 420f)
                                             )
                                         }
+                                        crossedDismissThreshold = false
                                     }
                                 },
                                 onDragCancel = {
                                     scope.launch {
+                                        crossedDismissThreshold = false
                                         dragOffsetY.animateTo(
                                             0f,
-                                            spring(dampingRatio = 0.7f, stiffness = 420f)
+                                            spring(dampingRatio = 0.65f, stiffness = 420f)
                                         )
                                     }
                                 },
                                 onVerticalDrag = { _, dragAmount ->
                                     scope.launch {
                                         val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                        val nowCrossed = next > dismissThresholdPx
+                                        if (nowCrossed != crossedDismissThreshold) {
+                                            crossedDismissThreshold = nowCrossed
+                                            HapticEngine.tick(view)
+                                        }
                                         dragOffsetY.snapTo(next)
                                     }
                                 }
@@ -172,10 +211,10 @@ fun LiquidGlassSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(42.dp)
-                            .height(4.5.dp)
+                            .width(if (isExpressive) 36.dp else 44.dp)
+                            .height(if (isExpressive) 4.dp else 4.5.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.24f))
+                            .background(glass.textTertiary.copy(alpha = 0.45f))
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -197,10 +236,15 @@ fun LiquidGlassSheet(
                                 )
                             }
                         }
-                        IconButton(onClick = onDismiss) {
+                        IconButton(
+                            onClick = {
+                                HapticEngine.tick(view)
+                                onDismiss()
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Schließen",
+                                contentDescription = tr(R.string.close),
                                 tint = glass.textSecondary
                             )
                         }

@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import androidx.annotation.StringRes
+import com.example.R
 import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
@@ -38,11 +40,18 @@ data class LocalProduct(
     )
 }
 
-enum class FoodSource(val badge: String) {
-    LOCAL_DB("Supermarkt-DB"),
-    OPEN_FOOD_FACTS("Open Food Facts"),
-    AI("KI-Schätzung"),
-    MANUAL("Manuell")
+enum class FoodSource(@StringRes val labelRes: Int) {
+    LABEL(R.string.source_label),
+    LOCAL_DB(R.string.source_local_db),
+    OPEN_FOOD_FACTS(R.string.source_off),
+    AI(R.string.source_ai),
+    MANUAL(R.string.source_manual),
+    RECIPE(R.string.source_recipe);
+
+    companion object {
+        fun fromKey(key: String?): FoodSource =
+            entries.firstOrNull { it.name == key } ?: MANUAL
+    }
 }
 
 data class SearchProduct(
