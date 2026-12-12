@@ -49,8 +49,8 @@ object DisplayRefreshRateHelper {
                 window.attributes = params
             }
 
-            // Enable touch frame-rate boost on Android 14+ so gestures immediately ramp to 120Hz+
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // Enable touch frame-rate boost on Android 15+ so gestures immediately ramp to 120Hz+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                 window.frameRateBoostOnTouchEnabled = true
             }
         }
