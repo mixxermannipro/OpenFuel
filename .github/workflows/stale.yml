@@ -1,0 +1,38 @@
+name: Stale Issues und PRs
+
+on:
+  schedule:
+    # Täglich um 03:00 UTC
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    name: Inaktive Issues und PRs aufräumen
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Stale prüfen
+        uses: actions/stale@v9
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          days-before-issue-stale: 60
+          days-before-issue-close: 14
+          days-before-pr-stale: 45
+          days-before-pr-close: 14
+          stale-issue-label: "stale"
+          stale-pr-label: "stale"
+          exempt-issue-labels: "bug,enhancement,security"
+          exempt-pr-labels: "security"
+          stale-issue-message: |
+            Dieses Issue ist seit 60 Tagen ohne Aktivität. Wenn es noch aktuell ist, schreibe kurz einen Kommentar, sonst wird es in 14 Tagen automatisch geschlossen.
+          close-issue-message: |
+            Dieses Issue wurde wegen Inaktivität automatisch geschlossen. Falls das Problem noch besteht, öffne es einfach wieder.
+          stale-pr-message: |
+            Dieser Pull Request ist seit 45 Tagen ohne Aktivität. Wenn er noch aktuell ist, schreibe kurz einen Kommentar, sonst wird er in 14 Tagen automatisch geschlossen.
+          close-pr-message: |
+            Dieser Pull Request wurde wegen Inaktivität automatisch geschlossen. Falls die Änderung noch gewünscht ist, öffne ihn einfach wieder.

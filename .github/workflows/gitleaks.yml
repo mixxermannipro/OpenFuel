@@ -1,0 +1,30 @@
+name: Secret Scan (Gitleaks)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Jeden Montag um 04:30 UTC die ganze Historie prüfen
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: Nach versehentlichen Geheimnissen suchen
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Code mit voller Historie auschecken
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks ausführen
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

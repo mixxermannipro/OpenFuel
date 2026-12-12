@@ -1,0 +1,71 @@
+name: Release
+
+# Startet automatisch, wenn ein Versions-Tag gepusht wird, zum Beispiel v0.2.0
+# Beispiel: git tag v0.2.0 && git push origin v0.2.0
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, zum Beispiel v0.2.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Release-APK bauen und veröffentlichen
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Code auschecken
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: JDK 17 einrichten
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle einrichten (mit Cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Tests ausführen
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Release-APK und AAB bauen
+        run: ./gradlew assembleRelease bundleRelease --stacktrace
+
+      - name: Artefakte umbenennen
+        id: artefakte
+        run: |
+          VERSION="${{ github.event.inputs.version || github.ref_name }}"
+          mkdir -p release-artefakte
+          cp app/build/outputs/apk/release/*.apk "release-artefakte/OpenFuel-${VERSION}.apk" || true
+          cp app/build/outputs/bundle/release/*.aab "release-artefakte/OpenFuel-${VERSION}.aab" || true
+          ls -la release-artefakte
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: GitHub Release erstellen
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.artefakte.outputs.version }}
+          name: OpenFuel ${{ steps.artefakte.outputs.version }}
+          generate_release_notes: true
+          files: release-artefakte/*
+          body: |
+            ## OpenFuel ${{ steps.artefakte.outputs.version }}
+
+            Kostenloser, quelloffener KI-Kalorientracker für Android. Kein Abo, kein Account, keine Werbung, deine Daten bleiben auf deinem Gerät.
+
+            ### Installation
+            APK herunterladen und auf dem Handy installieren. Für den Play Store liegt zusätzlich die AAB-Datei bei.
+
+            ### Änderungen
+            Siehe automatisch generierte Release Notes unten und [CHANGELOG.md](https://github.com/mixxermannipro/OpenFuel/blob/main/CHANGELOG.md).

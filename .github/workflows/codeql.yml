@@ -1,0 +1,44 @@
+name: CodeQL Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Jeden Montag um 04:00 UTC
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: CodeQL Analyse (Kotlin/Java)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Code auschecken
+        uses: actions/checkout@v4
+
+      - name: JDK 17 einrichten
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: CodeQL initialisieren
+        uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          build-mode: manual
+
+      - name: App bauen (für CodeQL)
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: CodeQL Analyse ausführen
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:java-kotlin"
