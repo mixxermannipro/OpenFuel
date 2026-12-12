@@ -1,0 +1,21 @@
+name: PR Labeler
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    name: Pull Request automatisch labeln
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Labels nach geänderten Dateien vergeben
+        uses: actions/labeler@v5
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          sync-labels: true
