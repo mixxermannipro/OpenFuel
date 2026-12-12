@@ -1,0 +1,6 @@
+{
+  "name": "KlarKal",
+  "description": "Lokaler Open-Source KI-Kalorientracker auf Deutsch im Liquid-Glass-Design mit Room-Datenbank, deutscher Supermarkt-Produktdatenbank, Barcode-Scanner und eigenem API-Key-Tresor für Gemini & Groq.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
