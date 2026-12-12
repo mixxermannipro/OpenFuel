@@ -64,6 +64,19 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         uses: gradle/actions/setup-gradle@v4
 
+
+      # Die App erwartet eine debug.keystore im Projekt-Root (AI-Studio-Template).
+      # In der CI gibt es sie nicht, also erzeugen wir eine Wegwerf-Keystore.
+      - name: Debug-Keystore für CI erzeugen
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
       - name: Debug-APK bauen
         if: steps.changes.outputs.code == 'true'
         run: ./gradlew assembleDebug --stacktrace
