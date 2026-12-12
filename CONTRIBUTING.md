@@ -17,14 +17,23 @@ Nutze die Issue-Vorlage **Bug Report**. Hilfreich sind: Android-Version, Gerät,
 
 Nutze die Issue-Vorlage **Feature Request**. Beschreibe das Problem aus Nutzersicht, nicht nur die Lösung. OpenFuel bleibt bewusst schlank: Neue Funktionen müssen den Alltag wirklich schneller oder ehrlicher machen.
 
-## Code beitragen
+## Arbeitsablauf: Branch, PR, Merge
 
-1. Repository forken und einen Branch erstellen, zum Beispiel `feature/health-connect-sync` oder `fix/barcode-absturz`.
-2. Änderungen machen und lokal testen: `./gradlew assembleDebug` muss laufen.
+**`main` ist die Single Source of Truth und geschützt.** Niemand pusht direkt auf `main`, auch nicht der Maintainer und keine KI-Agenten. Jede Änderung läuft über einen eigenen Branch und einen Pull Request.
+
+1. Eigenen Branch von `main` erstellen: `feature/...`, `fix/...`, `docs/...` oder `ci/...`, zum Beispiel `feature/health-connect-sync`.
+2. Änderungen auf dem Branch machen und lokal testen: `./gradlew assembleDebug` muss laufen.
 3. Commit-Nachrichten klar und kurz, zum Beispiel `fix: Barcode-Scanner stürzt bei schlechtem Licht ab`.
-4. Pull Request öffnen und die Vorlage ausfüllen: Was ändert sich, warum, wie wurde es getestet.
+4. Pull Request gegen `main` öffnen und die Vorlage ausfüllen: Was ändert sich, warum, wie wurde es getestet.
+5. **Diff prüfen:** Der komplette Diff wird im PR gelesen, bevor gemergt wird. Keine fremden oder versehentlichen Änderungen, keine Geheimnisse.
+6. **Checks müssen grün sein:** Android CI (Build, Tests, Lint), CodeQL, Gitleaks und Dependency Review laufen automatisch und müssen bestehen. Branch vorher auf den neuesten Stand von `main` bringen.
+7. Erst dann mergen, bevorzugt als Squash Merge, und den Branch danach löschen.
 
 Kleine, fokussierte Pull Requests werden schneller geprüft als große. Bei größeren Änderungen bitte vorher ein Issue öffnen und die Richtung abstimmen.
+
+## Code beitragen
+
+Externe Beiträge laufen genauso: Repository forken, Branch erstellen, Pull Request gegen `main` öffnen. Der Ablauf oben gilt für alle.
 
 ## Übersetzungen
 
