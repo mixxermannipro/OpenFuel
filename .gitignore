@@ -17,3 +17,8 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+# Release-Signatur (Schluessel + Zugangsdaten) NIEMALS committen
+*.jks
+*.keystore
+keystore.properties
+release-artefakte/

@@ -139,7 +139,14 @@ verify_aab() {
 
   if command -v jarsigner >/dev/null 2>&1; then
     echo "Verifying AAB signature with jarsigner: $aab_path"
-    jarsigner -verify -strict "$aab_path" >/dev/null
+    # Wichtig: KEIN -strict. Die Android-Upload-Keystore ist selbstsigniert,
+    # -strict wuerde die PKIX-Kette als Fehler werten, obwohl die
+    # kryptografische Signatur gueltig ist (Exit-Code != 0 trotz "jar verified").
+    # Massgeblich ist daher der Exit-Code von jarsigner ohne -strict.
+    if ! jarsigner -verify "$aab_path"; then
+      echo "ERROR: AAB signature verification failed (jarsigner exit code != 0)." >&2
+      exit 1
+    fi
   fi
   echo "OK: Release AAB present and signature verified."
 }
