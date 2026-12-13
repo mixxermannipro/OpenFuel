@@ -5,23 +5,130 @@ import com.example.R
 import com.squareup.moshi.JsonClass
 import java.io.IOException
 
+enum class AiProtocol {
+    GOOGLE_GEMINI,
+    ANTHROPIC_MESSAGES,
+    OPENAI_COMPATIBLE
+}
+
 enum class AiProvider(
     val displayName: String,
     val subtitle: String,
     val keyCreateUrl: String,
-    val defaultFallbackModel: String
+    val defaultFallbackModel: String,
+    val protocol: AiProtocol,
+    val baseUrl: String,
+    val keyPlaceholder: String,
+    val requiresApiKey: Boolean = true
 ) {
     GOOGLE(
         displayName = "Google AI Studio",
-        subtitle = "Gemini Flash / Gemma (Free Tier)",
+        subtitle = "Gemini Flash / Gemma",
         keyCreateUrl = "https://aistudio.google.com/apikey",
-        defaultFallbackModel = "gemini-2.5-flash"
+        defaultFallbackModel = "gemini-2.5-flash",
+        protocol = AiProtocol.GOOGLE_GEMINI,
+        baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+        keyPlaceholder = "AIza…"
+    ),
+    OPENROUTER(
+        displayName = "OpenRouter",
+        subtitle = "200+ Models & :free",
+        keyCreateUrl = "https://openrouter.ai/keys",
+        defaultFallbackModel = "google/gemini-2.5-flash",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://openrouter.ai/api/v1",
+        keyPlaceholder = "sk-or-v1-…"
+    ),
+    OPENAI(
+        displayName = "OpenAI",
+        subtitle = "GPT-4o / GPT-4.1 mini",
+        keyCreateUrl = "https://platform.openai.com/api-keys",
+        defaultFallbackModel = "gpt-4o-mini",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://api.openai.com/v1",
+        keyPlaceholder = "sk-…"
+    ),
+    ANTHROPIC(
+        displayName = "Anthropic Claude",
+        subtitle = "Claude Sonnet / Haiku",
+        keyCreateUrl = "https://console.anthropic.com/settings/keys",
+        defaultFallbackModel = "claude-3-5-haiku-latest",
+        protocol = AiProtocol.ANTHROPIC_MESSAGES,
+        baseUrl = "https://api.anthropic.com/v1",
+        keyPlaceholder = "sk-ant-…"
     ),
     GROQ(
         displayName = "Groq",
-        subtitle = "Llama & Vision Chat (Free Tier)",
+        subtitle = "Llama & Vision Chat",
         keyCreateUrl = "https://console.groq.com/keys",
-        defaultFallbackModel = "llama-3.3-70b-versatile"
+        defaultFallbackModel = "llama-3.3-70b-versatile",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://api.groq.com/openai/v1",
+        keyPlaceholder = "gsk_…"
+    ),
+    MISTRAL(
+        displayName = "Mistral AI",
+        subtitle = "EU · Pixtral / Small",
+        keyCreateUrl = "https://console.mistral.ai/api-keys",
+        defaultFallbackModel = "pixtral-12b-2409",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://api.mistral.ai/v1",
+        keyPlaceholder = "mistral-…"
+    ),
+    TOGETHER(
+        displayName = "Together AI",
+        subtitle = "Llama Vision / Qwen",
+        keyCreateUrl = "https://api.together.xyz/settings/api-keys",
+        defaultFallbackModel = "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://api.together.xyz/v1",
+        keyPlaceholder = "tgp_…"
+    ),
+    FIREWORKS(
+        displayName = "Fireworks AI",
+        subtitle = "Fast Vision & Open Models",
+        keyCreateUrl = "https://fireworks.ai/account/api-keys",
+        defaultFallbackModel = "accounts/fireworks/models/llama-v3p2-11b-vision-instruct",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://api.fireworks.ai/inference/v1",
+        keyPlaceholder = "fw_…"
+    ),
+    DEEPSEEK(
+        displayName = "DeepSeek",
+        subtitle = "DeepSeek V3 / Chat",
+        keyCreateUrl = "https://platform.deepseek.com/api_keys",
+        defaultFallbackModel = "deepseek-chat",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://api.deepseek.com/v1",
+        keyPlaceholder = "sk-…"
+    ),
+    XAI(
+        displayName = "xAI Grok",
+        subtitle = "Grok Vision & Fast",
+        keyCreateUrl = "https://console.x.ai",
+        defaultFallbackModel = "grok-2-vision-latest",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://api.x.ai/v1",
+        keyPlaceholder = "xai-…"
+    ),
+    CEREBRAS(
+        displayName = "Cerebras",
+        subtitle = "Ultra-Fast Llama / Qwen",
+        keyCreateUrl = "https://cloud.cerebras.ai",
+        defaultFallbackModel = "llama-3.3-70b",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "https://api.cerebras.ai/v1",
+        keyPlaceholder = "csk-…"
+    ),
+    CUSTOM(
+        displayName = "Custom (OpenAI-API)",
+        subtitle = "Ollama / LiteLLM / Self-Hosted",
+        keyCreateUrl = "https://github.com/ollama/ollama",
+        defaultFallbackModel = "llama3.2-vision",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        baseUrl = "",
+        keyPlaceholder = "sk-… (optional)",
+        requiresApiKey = false
     );
 
     companion object {
@@ -73,7 +180,9 @@ data class AiEstimatedItem(
     val microsPer100g: MicroNutrients,
     val matchedLocalDb: Boolean = false,
     val fromLabelScan: Boolean = false,
-    val fromUserCorrection: Boolean = false
+    val fromUserCorrection: Boolean = false,
+    val reusedSavedCorrection: Boolean = false,
+    val editedInSession: Boolean = false
 ) {
     val factor: Double get() = portionGrams / 100.0
     val totalKcal: Double get() = kcalPer100g * factor
@@ -87,8 +196,10 @@ data class AiEstimatedItem(
 
     val resolvedSource: FoodSource
         get() = when {
+            reusedSavedCorrection -> FoodSource.PERSONAL
             fromLabelScan -> FoodSource.LABEL
             matchedLocalDb -> FoodSource.LOCAL_DB
+            editedInSession || fromUserCorrection -> FoodSource.MANUAL
             else -> FoodSource.AI
         }
 }
@@ -98,7 +209,8 @@ data class AiEstimationResult(
     val durationSeconds: Double,
     val providerUsed: AiProvider,
     val modelUsed: String,
-    val assumptions: List<String> = emptyList()
+    val assumptions: List<String> = emptyList(),
+    val labelDraft: com.example.domain.LabelNutritionDraft? = null
 ) {
     val totalKcal: Double get() = items.sumOf { it.totalKcal }
     val totalProtein: Double get() = items.sumOf { it.totalProtein }

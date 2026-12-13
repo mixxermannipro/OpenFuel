@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -132,6 +133,7 @@ fun LiquidGlassNavBar(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
+    val reducedMotion = LocalReducedMotion.current
     val isExpressive = glass.designStyle == AppDesignStyle.MATERIAL_EXPRESSIVE
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -147,12 +149,12 @@ fun LiquidGlassNavBar(
     // GPU-only hide/reveal animation (zero layout passes during 120Hz fling scrolling)
     val hideOffsetY by animateDpAsState(
         targetValue = if (isVisible || isAddMenuOpen) 0.dp else 118.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f),
         label = "dockHideY"
     )
     val hideAlpha by animateFloatAsState(
         targetValue = if (isVisible || isAddMenuOpen) 1f else 0f,
-        animationSpec = spring(stiffness = 440f),
+        animationSpec = if (reducedMotion) snap() else spring(stiffness = 440f),
         label = "dockHideAlpha"
     )
 
@@ -167,50 +169,56 @@ fun LiquidGlassNavBar(
     // Fluid liquid tension squash-and-stretch
     val lensScaleX by animateFloatAsState(
         targetValue = when {
+            reducedMotion -> 1f
             isDragging -> (1.14f + rawVelocityStretch).coerceIn(1.08f, 1.30f)
             isPressingLens -> 1.12f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 460f),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.54f, stiffness = 460f),
         label = "lensStretchX"
     )
     val lensScaleY by animateFloatAsState(
         targetValue = when {
+            reducedMotion -> 1f
             isDragging -> (1.10f - rawVelocityStretch * 0.42f).coerceIn(0.94f, 1.14f)
             isPressingLens -> 1.11f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 460f),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.54f, stiffness = 460f),
         label = "lensStretchY"
     )
     val dockPressScale by animateFloatAsState(
-        targetValue = if (lensActive) 1.018f else 1f,
-        animationSpec = spring(dampingRatio = 0.60f, stiffness = 420f),
+        targetValue = if (lensActive && !reducedMotion) 1.018f else 1f,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.60f, stiffness = 420f),
         label = "dockPressScale"
     )
     val lensTiltDeg by animateFloatAsState(
-        targetValue = if (isDragging) (velocityDirection * rawVelocityStretch * 16f).coerceIn(-2.5f, 2.5f) else 0f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 460f),
+        targetValue = if (isDragging && !reducedMotion) (velocityDirection * rawVelocityStretch * 16f).coerceIn(-2.5f, 2.5f) else 0f,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.55f, stiffness = 460f),
         label = "lensTilt"
     )
     val plusRotation by animateFloatAsState(
         targetValue = if (isAddMenuOpen) 45f else 0f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 430f),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.56f, stiffness = 430f),
         label = "plusRotation"
     )
     // M3 Expressive FAB morphs from rounded squircle (16dp) to full circle (25dp) when open!
     val expressiveFabCorner by animateDpAsState(
         targetValue = if (isAddMenuOpen) 25.dp else 16.dp,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.58f, stiffness = 420f),
         label = "expressiveFabMorph"
     )
 
-    LaunchedEffect(selectedTab, isDragging, isPressingLens) {
+    LaunchedEffect(selectedTab, isDragging, isPressingLens, reducedMotion) {
         if (!isDragging && !isPressingLens) {
-            lensSlot.animateTo(
-                targetValue = selectedTab.dockSlot.toFloat(),
-                animationSpec = spring(dampingRatio = 0.64f, stiffness = 440f)
-            )
+            if (reducedMotion) {
+                lensSlot.snapTo(selectedTab.dockSlot.toFloat())
+            } else {
+                lensSlot.animateTo(
+                    targetValue = selectedTab.dockSlot.toFloat(),
+                    animationSpec = spring(dampingRatio = 0.64f, stiffness = 440f)
+                )
+            }
         }
     }
 

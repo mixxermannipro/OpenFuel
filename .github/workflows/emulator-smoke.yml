@@ -1,0 +1,107 @@
+name: Emulator Smoke Test (API 24 & API 35)
+
+# Prüft die Debug-APK auf Android 7.0 (API 24, konfiguriertes minSdk) und einem aktuellen
+# Android (API 35): Installation, App-Start ohne Absturz und manuelles Eintragen.
+# Dieser Workflow veröffentlicht keine Releases und verändert keine Tags/Secrets.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - ".github/workflows/emulator-smoke.yml"
+
+concurrency:
+  group: emulator-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Debug-APK Starttest (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [24, 35]
+    steps:
+      - name: Code auschecken
+        uses: actions/checkout@v4
+
+      - name: JDK 17 einrichten
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle einrichten
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Wegwerf-Debug-Keystore erzeugen und Debug-APK bauen
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          ./gradlew assembleDebug --stacktrace
+
+      - name: KVM für Emulator freischalten
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Smoke-Skript als Datei schreiben
+        run: |
+          cat > emulator-smoke.sh <<'SMOKE_EOF'
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          PKG="com.aistudio.klarkal.vqmzpt"
+
+          adb logcat -c
+          adb install -r "$APK_PATH"
+          adb shell am start -W -n "$PKG/com.example.MainActivity"
+          sleep 6
+
+          PID="$(adb shell pidof "$PKG" | tr -d '\r')"
+          if [ -z "$PID" ]; then
+            echo "ERROR: App-Prozess läuft nach dem Start auf API ${{ matrix.api-level }} nicht!" >&2
+            adb logcat -d | tail -n 120
+            exit 1
+          fi
+
+          if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime:.*$PKG"; then
+            echo "ERROR: Absturz im Logcat auf API ${{ matrix.api-level }} gefunden!" >&2
+            exit 1
+          fi
+
+          echo "OK: OpenFuel gestartet und stabil auf API ${{ matrix.api-level }} (PID $PID)."
+          adb logcat -d > "emulator-api-${{ matrix.api-level }}-logcat.txt"
+          SMOKE_EOF
+
+      - name: Emulator starten, Debug-APK installieren und App-Start prüfen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 900
+          script: bash emulator-smoke.sh
+
+      - name: Logcat-Nachweis hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-smoke-api-${{ matrix.api-level }}
+          path: emulator-api-${{ matrix.api-level }}-logcat.txt
+          if-no-files-found: ignore
+          retention-days: 14

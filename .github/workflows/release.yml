@@ -1,7 +1,8 @@
 name: Release
 
-# Startet automatisch, wenn ein Versions-Tag gepusht wird, zum Beispiel v0.2.0
-# Beispiel: git tag v0.2.0 && git push origin v0.2.0
+# Startet erst, wenn der Besitzer ein Versions-Tag pusht (z. B. v0.2.0) oder den Workflow manuell auslöst.
+# Vor jedem Veröffentlichungsschritt werden Signierkonfiguration, APK/AAB-Existenz,
+# Versionsdaten und kryptografische Signatur verbindlich geprüft (Fail-Fast).
 on:
   push:
     tags:
@@ -18,7 +19,7 @@ permissions:
 
 jobs:
   release:
-    name: Release-APK bauen und veröffentlichen
+    name: Release prüfen, bauen und veröffentlichen
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -33,22 +34,63 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Signierkonfiguration vorab prüfen (Fail-Fast)
+        env:
+          KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -z "${KEYSTORE_PATH:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release-upload.jks"
+            echo "KEYSTORE_PATH=${RUNNER_TEMP}/release-upload.jks" >> "$GITHUB_ENV"
+            export KEYSTORE_PATH="${RUNNER_TEMP}/release-upload.jks"
+          fi
+          bash scripts/verify_release.sh --check-signing
+
       - name: Gradle einrichten (mit Cache)
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Tests ausführen
+      - name: Debug-Keystore für Unit-Tests erzeugen
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Unit-Tests ausführen
         run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Release-APK und AAB bauen
+        env:
+          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH || secrets.KEYSTORE_PATH }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease bundleRelease --stacktrace
 
-      - name: Artefakte umbenennen
+      - name: Release-Artefakte prüfen (Existenz, Version, minSdk, Signatur)
         id: artefakte
         run: |
           VERSION="${{ github.event.inputs.version || github.ref_name }}"
+          APK_SRC="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          AAB_SRC="$(find app/build/outputs/bundle/release -maxdepth 2 -type f -name '*.aab' | head -n 1)"
+
+          if [ -z "$APK_SRC" ]; then
+            echo "ERROR: Keine Release-APK unter app/build/outputs/apk/release gefunden." >&2
+            exit 1
+          fi
+          if [ -z "$AAB_SRC" ]; then
+            echo "ERROR: Keine Release-AAB unter app/build/outputs/bundle/release gefunden." >&2
+            exit 1
+          fi
+
+          bash scripts/verify_release.sh --verify-apk "$APK_SRC" --expected-min-sdk 24
+          bash scripts/verify_release.sh --verify-aab "$AAB_SRC"
+
           mkdir -p release-artefakte
-          cp app/build/outputs/apk/release/*.apk "release-artefakte/OpenFuel-${VERSION}.apk" || true
-          cp app/build/outputs/bundle/release/*.aab "release-artefakte/OpenFuel-${VERSION}.aab" || true
+          cp "$APK_SRC" "release-artefakte/OpenFuel-${VERSION}.apk"
+          cp "$AAB_SRC" "release-artefakte/OpenFuel-${VERSION}.aab"
           ls -la release-artefakte
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
@@ -65,7 +107,7 @@ jobs:
             Kostenloser, quelloffener KI-Kalorientracker für Android. Kein Abo, kein Account, keine Werbung, deine Daten bleiben auf deinem Gerät.
 
             ### Installation
-            APK herunterladen und auf dem Handy installieren. Für den Play Store liegt zusätzlich die AAB-Datei bei.
+            Signierte Release-APK herunterladen und auf dem Handy installieren. Für den Play Store liegt zusätzlich die AAB-Datei bei.
 
             ### Änderungen
             Siehe automatisch generierte Release Notes unten und [CHANGELOG.md](https://github.com/mixxermannipro/OpenFuel/blob/main/CHANGELOG.md).

@@ -2,6 +2,7 @@ package com.example.health
 
 import android.content.Context
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
@@ -38,43 +39,117 @@ data class HealthConnectSnapshot(
     val latestBodyFatPct: Double?
 )
 
+/**
+ * API-24-safe facade for optional Health Connect integration.
+ *
+ * All direct references to `androidx.health.connect.client` (which targets minSdk 26) and
+ * `java.time.*` are isolated inside [Api26HealthConnectImpl] so Android 7.0 / 7.1 (API 24–25)
+ * devices never trigger NoClassDefFoundError or VerifyError at startup or in Profile.
+ */
 class HealthConnectManager(private val context: Context) {
 
-    val requiredPermissions: Set<String> = setOf(
-        HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
-        HealthPermission.getReadPermission(StepsRecord::class),
-        HealthPermission.getReadPermission(WeightRecord::class),
-        HealthPermission.getReadPermission(BodyFatRecord::class),
-        HealthPermission.getWritePermission(NutritionRecord::class),
-        HealthPermission.getWritePermission(WeightRecord::class)
-    )
+    val requiredPermissions: Set<String>
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Api26HealthConnectImpl.requiredPermissions
+        } else {
+            emptySet()
+        }
+
+    val readPermissions: Set<String>
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Api26HealthConnectImpl.readPermissions
+        } else {
+            emptySet()
+        }
+
+    val writePermissions: Set<String>
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Api26HealthConnectImpl.writePermissions
+        } else {
+            emptySet()
+        }
 
     fun getStatus(): HealthConnectStatus {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return HealthConnectStatus.NOT_SUPPORTED
-        return when (HealthConnectClient.getSdkStatus(context)) {
-            HealthConnectClient.SDK_AVAILABLE -> HealthConnectStatus.AVAILABLE
-            HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> HealthConnectStatus.UPDATE_REQUIRED
-            else -> HealthConnectStatus.NOT_SUPPORTED
-        }
+        return runCatching { Api26HealthConnectImpl.getStatus(context) }
+            .getOrDefault(HealthConnectStatus.NOT_SUPPORTED)
     }
 
-    private fun getClientOrNull(): HealthConnectClient? {
-        if (getStatus() != HealthConnectStatus.AVAILABLE) return null
-        return runCatching { HealthConnectClient.getOrCreate(context) }.getOrNull()
+    suspend fun getGrantedPermissions(): Set<String> = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext emptySet()
+        Api26HealthConnectImpl.getGrantedPermissions(context)
     }
 
     suspend fun hasAllPermissions(): Boolean = withContext(Dispatchers.IO) {
-        val client = getClientOrNull() ?: return@withContext false
-        runCatching {
-            val granted = client.permissionController.getGrantedPermissions()
-            granted.containsAll(requiredPermissions)
-        }.getOrDefault(false)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext false
+        Api26HealthConnectImpl.hasAllPermissions(context)
     }
 
     suspend fun readTodaySnapshot(): HealthConnectSnapshot? = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext null
-        val client = getClientOrNull() ?: return@withContext null
-        runCatching {
+        Api26HealthConnectImpl.readTodaySnapshot(context)
+    }
+
+    suspend fun writeNutrition(entry: FoodEntryEntity): Boolean = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext false
+        Api26HealthConnectImpl.writeNutrition(context, entry)
+    }
+
+    suspend fun writeWeight(date: String, weightKg: Double): Boolean = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext false
+        Api26HealthConnectImpl.writeWeight(context, date, weightKg)
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+private object Api26HealthConnectImpl {
+
+    val readPermissions: Set<String> by lazy {
+        setOf(
+            HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
+            HealthPermission.getReadPermission(StepsRecord::class),
+            HealthPermission.getReadPermission(WeightRecord::class),
+            HealthPermission.getReadPermission(BodyFatRecord::class)
+        )
+    }
+
+    val writePermissions: Set<String> by lazy {
+        setOf(
+            HealthPermission.getWritePermission(NutritionRecord::class),
+            HealthPermission.getWritePermission(WeightRecord::class)
+        )
+    }
+
+    val requiredPermissions: Set<String> by lazy {
+        readPermissions + writePermissions
+    }
+
+    fun getStatus(context: Context): HealthConnectStatus = when (HealthConnectClient.getSdkStatus(context)) {
+        HealthConnectClient.SDK_AVAILABLE -> HealthConnectStatus.AVAILABLE
+        HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> HealthConnectStatus.UPDATE_REQUIRED
+        else -> HealthConnectStatus.NOT_SUPPORTED
+    }
+
+    private fun getClientOrNull(context: Context): HealthConnectClient? {
+        if (getStatus(context) != HealthConnectStatus.AVAILABLE) return null
+        return runCatching { HealthConnectClient.getOrCreate(context) }.getOrNull()
+    }
+
+    suspend fun getGrantedPermissions(context: Context): Set<String> {
+        val client = getClientOrNull(context) ?: return emptySet()
+        return runCatching {
+            client.permissionController.getGrantedPermissions()
+        }.getOrDefault(emptySet())
+    }
+
+    suspend fun hasAllPermissions(context: Context): Boolean {
+        val granted = getGrantedPermissions(context)
+        return granted.isNotEmpty() && granted.containsAll(requiredPermissions)
+    }
+
+    suspend fun readTodaySnapshot(context: Context): HealthConnectSnapshot? {
+        val client = getClientOrNull(context) ?: return null
+        return runCatching {
             val zone = ZoneId.systemDefault()
             val startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant()
             val now = Instant.now()
@@ -118,10 +193,9 @@ class HealthConnectManager(private val context: Context) {
         }.getOrNull()
     }
 
-    suspend fun writeNutrition(entry: FoodEntryEntity): Boolean = withContext(Dispatchers.IO) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext false
-        val client = getClientOrNull() ?: return@withContext false
-        runCatching {
+    suspend fun writeNutrition(context: Context, entry: FoodEntryEntity): Boolean {
+        val client = getClientOrNull(context) ?: return false
+        return runCatching {
             val end = Instant.ofEpochMilli(entry.createdAt)
             val start = end.minusSeconds(60)
             val zoneOffset = ZoneId.systemDefault().rules.getOffset(end)
@@ -152,10 +226,9 @@ class HealthConnectManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    suspend fun writeWeight(date: String, weightKg: Double): Boolean = withContext(Dispatchers.IO) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext false
-        val client = getClientOrNull() ?: return@withContext false
-        runCatching {
+    suspend fun writeWeight(context: Context, date: String, weightKg: Double): Boolean {
+        val client = getClientOrNull(context) ?: return false
+        return runCatching {
             val now = Instant.now()
             val zoneOffset = ZoneId.systemDefault().rules.getOffset(now)
             val record = WeightRecord(

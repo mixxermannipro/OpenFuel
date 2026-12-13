@@ -66,9 +66,12 @@ class OpenFuelWidgetProvider : AppWidgetProvider() {
                     val targets = CalorieCalculator.calculate(profile, activeKcal)
                     val eatenKcal = entries.sumOf { it.calories }.roundToInt()
                     val remaining = targets.targetKcal - eatenKcal
-                    val eatenProtein = entries.sumOf { it.protein }.roundToInt()
-                    val proteinPct = ((eatenProtein.toFloat() / targets.proteinTargetG.coerceAtLeast(1)) * 100f)
-                        .roundToInt().coerceIn(0, 100)
+                    val knownProteins = entries.mapNotNull { it.knownProtein }
+                    val eatenProtein = knownProteins.sum().roundToInt()
+                    val proteinPct = if (profile.goalEnabled && knownProteins.isNotEmpty()) {
+                        ((eatenProtein.toFloat() / targets.proteinTargetG.coerceAtLeast(1)) * 100f)
+                            .roundToInt().coerceIn(0, 100)
+                    } else 0
 
                     val openAppIntent = Intent(context, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -91,20 +94,28 @@ class OpenFuelWidgetProvider : AppWidgetProvider() {
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
 
-                    val kcalLabel = context.getLocalizedString(
-                        prefs.language,
-                        if (remaining < 0) R.string.kcal_over else R.string.kcal_remaining
-                    )
+                    val kcalValueText = if (profile.goalEnabled) {
+                        abs(remaining).toString()
+                    } else {
+                        eatenKcal.toString()
+                    }
+                    val kcalLabel = when {
+                        !profile.goalEnabled -> "kcal · ${context.getLocalizedString(prefs.language, R.string.today_logged_summary_title)}"
+                        remaining < 0 -> context.getLocalizedString(prefs.language, R.string.kcal_over)
+                        else -> context.getLocalizedString(prefs.language, R.string.kcal_remaining)
+                    }
                     val proteinLabel = context.getLocalizedString(prefs.language, R.string.macro_protein)
+                    val proteinText = when {
+                        profile.goalEnabled -> "$proteinLabel $eatenProtein / ${targets.proteinTargetG} g"
+                        knownProteins.isEmpty() -> "$proteinLabel –"
+                        else -> "$proteinLabel $eatenProtein g"
+                    }
 
                     ids.forEach { appWidgetId ->
                         val views = RemoteViews(context.packageName, R.layout.widget_openfuel).apply {
-                            setTextViewText(R.id.widget_kcal_value, abs(remaining).toString())
+                            setTextViewText(R.id.widget_kcal_value, kcalValueText)
                             setTextViewText(R.id.widget_kcal_label, kcalLabel)
-                            setTextViewText(
-                                R.id.widget_protein_text,
-                                "$proteinLabel $eatenProtein / ${targets.proteinTargetG} g"
-                            )
+                            setTextViewText(R.id.widget_protein_text, proteinText)
                             setProgressBar(R.id.widget_protein_progress, 100, proteinPct, false)
                             setOnClickPendingIntent(R.id.widget_root, openAppPi)
                             setOnClickPendingIntent(R.id.widget_plus_button, quickAddPi)

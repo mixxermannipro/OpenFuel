@@ -26,27 +26,19 @@ private val Context.settingsDataStore by preferencesDataStore(name = "openfuel_s
 @Immutable
 data class AiSettingsState(
     val selectedProvider: AiProvider = AiProvider.GOOGLE,
-    val googleSelectedModel: String = AiProvider.GOOGLE.defaultFallbackModel,
-    val groqSelectedModel: String = AiProvider.GROQ.defaultFallbackModel,
-    val googleModels: List<AiModelInfo> = emptyList(),
-    val groqModels: List<AiModelInfo> = emptyList(),
-    val googleModelsUpdatedAt: Long = 0L,
-    val groqModelsUpdatedAt: Long = 0L
+    val selectedModels: Map<AiProvider, String> = emptyMap(),
+    val fetchedModels: Map<AiProvider, List<AiModelInfo>> = emptyMap(),
+    val modelsUpdatedAt: Map<AiProvider, Long> = emptyMap(),
+    val customBaseUrl: String = DEFAULT_CUSTOM_BASE_URL
 ) {
-    fun currentModelId(): String = when (selectedProvider) {
-        AiProvider.GOOGLE -> googleSelectedModel
-        AiProvider.GROQ -> groqSelectedModel
-    }
+    fun modelIdFor(provider: AiProvider): String =
+        selectedModels[provider]?.takeIf { it.isNotBlank() } ?: provider.defaultFallbackModel
 
-    fun modelsFor(provider: AiProvider): List<AiModelInfo> = when (provider) {
-        AiProvider.GOOGLE -> googleModels
-        AiProvider.GROQ -> groqModels
-    }
+    fun currentModelId(): String = modelIdFor(selectedProvider)
 
-    fun updatedAtFor(provider: AiProvider): Long = when (provider) {
-        AiProvider.GOOGLE -> googleModelsUpdatedAt
-        AiProvider.GROQ -> groqModelsUpdatedAt
-    }
+    fun modelsFor(provider: AiProvider): List<AiModelInfo> = fetchedModels[provider].orEmpty()
+
+    fun updatedAtFor(provider: AiProvider): Long = modelsUpdatedAt[provider] ?: 0L
 
     fun needsRefresh(provider: AiProvider, nowMillis: Long = System.currentTimeMillis()): Boolean {
         val list = modelsFor(provider)
@@ -54,8 +46,12 @@ data class AiSettingsState(
         return list.isEmpty() || (nowMillis - last) >= TWENTY_FOUR_HOURS_MS
     }
 
+    fun resolvedBaseUrl(provider: AiProvider): String =
+        if (provider == AiProvider.CUSTOM) customBaseUrl.trim().trimEnd('/') else provider.baseUrl
+
     companion object {
         const val TWENTY_FOUR_HOURS_MS = 24L * 60L * 60L * 1000L
+        const val DEFAULT_CUSTOM_BASE_URL = "http://127.0.0.1:11434/v1"
     }
 }
 
@@ -63,7 +59,8 @@ data class AiSettingsState(
 data class AiDraftState(
     val text: String = "",
     val photoUri: String? = null,
-    val isLabelScan: Boolean = false
+    val isLabelScan: Boolean = false,
+    val targetDate: String? = null
 ) {
     val hasContent: Boolean get() = text.isNotBlank() || !photoUri.isNullOrBlank()
 }
@@ -80,12 +77,12 @@ data class AppPreferencesState(
     val remindersEnabled: Boolean = false,
     val reminderHour: Int = 19,
     val reminderMinute: Int = 30,
-    // Homescreen visibility & optional modules
+    // Homescreen visibility & optional modules (keep "Heute" calm and uncluttered by default)
     val showBreakdownBar: Boolean = true,
-    val showStepsStrip: Boolean = true,
-    val showQuickActions: Boolean = true,
-    val showMacroCoach: Boolean = true,
-    val showMicronutrients: Boolean = true,
+    val showStepsStrip: Boolean = false,
+    val showQuickActions: Boolean = false,
+    val showMacroCoach: Boolean = false,
+    val showMicronutrients: Boolean = false,
     val fastingEnabled: Boolean = false,
     val fastingStartMillis: Long? = null,
     val fastingTargetHours: Int = 16,
@@ -103,16 +100,33 @@ class SettingsDataStore(
 
     val aiSettings: Flow<AiSettingsState> = context.settingsDataStore.data.map { prefs ->
         val provider = AiProvider.fromKey(prefs[KEY_PROVIDER])
-        val gModels = prefs[KEY_GOOGLE_MODELS]?.let { runCatching { modelListAdapter.fromJson(it) }.getOrNull() }.orEmpty()
-        val qModels = prefs[KEY_GROQ_MODELS]?.let { runCatching { modelListAdapter.fromJson(it) }.getOrNull() }.orEmpty()
+        val selectedMap = buildMap {
+            AiProvider.entries.forEach { p ->
+                val saved = prefs[modelKey(p)]
+                put(p, saved?.takeIf { it.isNotBlank() } ?: p.defaultFallbackModel)
+            }
+        }
+        val modelsMap = buildMap {
+            AiProvider.entries.forEach { p ->
+                val list = prefs[modelsJsonKey(p)]?.let {
+                    runCatching { modelListAdapter.fromJson(it) }.getOrNull()
+                }.orEmpty()
+                if (list.isNotEmpty()) put(p, list)
+            }
+        }
+        val tsMap = buildMap {
+            AiProvider.entries.forEach { p ->
+                val ts = prefs[modelsTsKey(p)] ?: 0L
+                if (ts > 0L) put(p, ts)
+            }
+        }
         AiSettingsState(
             selectedProvider = provider,
-            googleSelectedModel = prefs[KEY_GOOGLE_MODEL] ?: AiProvider.GOOGLE.defaultFallbackModel,
-            groqSelectedModel = prefs[KEY_GROQ_MODEL] ?: AiProvider.GROQ.defaultFallbackModel,
-            googleModels = gModels,
-            groqModels = qModels,
-            googleModelsUpdatedAt = prefs[KEY_GOOGLE_MODELS_TS] ?: 0L,
-            groqModelsUpdatedAt = prefs[KEY_GROQ_MODELS_TS] ?: 0L
+            selectedModels = selectedMap,
+            fetchedModels = modelsMap,
+            modelsUpdatedAt = tsMap,
+            customBaseUrl = prefs[KEY_CUSTOM_BASE_URL]?.takeIf { it.isNotBlank() }
+                ?: AiSettingsState.DEFAULT_CUSTOM_BASE_URL
         )
     }
 
@@ -120,7 +134,8 @@ class SettingsDataStore(
         AiDraftState(
             text = prefs[KEY_DRAFT_TEXT].orEmpty(),
             photoUri = prefs[KEY_DRAFT_PHOTO_URI]?.takeIf { it.isNotBlank() },
-            isLabelScan = prefs[KEY_DRAFT_IS_LABEL] ?: false
+            isLabelScan = prefs[KEY_DRAFT_IS_LABEL] ?: false,
+            targetDate = prefs[KEY_DRAFT_TARGET_DATE]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -138,10 +153,10 @@ class SettingsDataStore(
             reminderHour = prefs[KEY_REMINDER_HOUR] ?: 19,
             reminderMinute = prefs[KEY_REMINDER_MINUTE] ?: 30,
             showBreakdownBar = prefs[KEY_HOME_BREAKDOWN] ?: true,
-            showStepsStrip = prefs[KEY_HOME_STEPS] ?: true,
-            showQuickActions = prefs[KEY_HOME_QUICK_ACTIONS] ?: true,
-            showMacroCoach = prefs[KEY_HOME_MACRO_COACH] ?: true,
-            showMicronutrients = prefs[KEY_HOME_MICROS] ?: true,
+            showStepsStrip = prefs[KEY_HOME_STEPS] ?: false,
+            showQuickActions = prefs[KEY_HOME_QUICK_ACTIONS] ?: false,
+            showMacroCoach = prefs[KEY_HOME_MACRO_COACH] ?: false,
+            showMicronutrients = prefs[KEY_HOME_MICROS] ?: false,
             fastingEnabled = prefs[KEY_FASTING_ENABLED] ?: false,
             fastingStartMillis = fastStart?.takeIf { it > 0L },
             fastingTargetHours = prefs[KEY_FASTING_TARGET_HOURS] ?: 16,
@@ -155,43 +170,38 @@ class SettingsDataStore(
     }
 
     suspend fun setSelectedModel(provider: AiProvider, modelId: String) {
+        val cleaned = modelId.trim()
+        if (cleaned.isBlank()) return
+        context.settingsDataStore.edit { it[modelKey(provider)] = cleaned }
+    }
+
+    suspend fun setCustomBaseUrl(baseUrl: String) {
         context.settingsDataStore.edit {
-            when (provider) {
-                AiProvider.GOOGLE -> it[KEY_GOOGLE_MODEL] = modelId
-                AiProvider.GROQ -> it[KEY_GROQ_MODEL] = modelId
-            }
+            it[KEY_CUSTOM_BASE_URL] = baseUrl.trim().trimEnd('/')
         }
     }
 
     suspend fun saveFetchedModels(provider: AiProvider, models: List<AiModelInfo>, fetchedAt: Long = System.currentTimeMillis()) {
         val json = modelListAdapter.toJson(models)
         context.settingsDataStore.edit { prefs ->
-            when (provider) {
-                AiProvider.GOOGLE -> {
-                    prefs[KEY_GOOGLE_MODELS] = json
-                    prefs[KEY_GOOGLE_MODELS_TS] = fetchedAt
-                    val current = prefs[KEY_GOOGLE_MODEL]
-                    if (models.isNotEmpty() && models.none { it.id == current }) {
-                        prefs[KEY_GOOGLE_MODEL] = models.first().id
-                    }
-                }
-                AiProvider.GROQ -> {
-                    prefs[KEY_GROQ_MODELS] = json
-                    prefs[KEY_GROQ_MODELS_TS] = fetchedAt
-                    val current = prefs[KEY_GROQ_MODEL]
-                    if (models.isNotEmpty() && models.none { it.id == current }) {
-                        prefs[KEY_GROQ_MODEL] = models.first().id
-                    }
-                }
+            prefs[modelsJsonKey(provider)] = json
+            prefs[modelsTsKey(provider)] = fetchedAt
+            val mKey = modelKey(provider)
+            val current = prefs[mKey]
+            if (models.isNotEmpty() && (current.isNullOrBlank() || models.none { it.id == current })) {
+                prefs[mKey] = models.first().id
             }
         }
     }
 
-    suspend fun saveAiDraft(text: String, photoUri: String?, isLabelScan: Boolean) {
+    suspend fun saveAiDraft(text: String, photoUri: String?, isLabelScan: Boolean, targetDate: String? = null) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_DRAFT_TEXT] = text
             prefs[KEY_DRAFT_PHOTO_URI] = photoUri.orEmpty()
             prefs[KEY_DRAFT_IS_LABEL] = isLabelScan
+            if (!targetDate.isNullOrBlank()) {
+                prefs[KEY_DRAFT_TARGET_DATE] = targetDate
+            }
         }
     }
 
@@ -200,6 +210,7 @@ class SettingsDataStore(
             prefs[KEY_DRAFT_TEXT] = ""
             prefs[KEY_DRAFT_PHOTO_URI] = ""
             prefs[KEY_DRAFT_IS_LABEL] = false
+            prefs[KEY_DRAFT_TARGET_DATE] = ""
         }
     }
 
@@ -278,10 +289,30 @@ class SettingsDataStore(
         private val KEY_GROQ_MODELS = stringPreferencesKey("groq_models_json")
         private val KEY_GOOGLE_MODELS_TS = longPreferencesKey("google_models_ts")
         private val KEY_GROQ_MODELS_TS = longPreferencesKey("groq_models_ts")
+        private val KEY_CUSTOM_BASE_URL = stringPreferencesKey("custom_ai_base_url")
+
+        private fun modelKey(provider: AiProvider) = when (provider) {
+            AiProvider.GOOGLE -> KEY_GOOGLE_MODEL
+            AiProvider.GROQ -> KEY_GROQ_MODEL
+            else -> stringPreferencesKey("ai_model_${provider.name.lowercase()}")
+        }
+
+        private fun modelsJsonKey(provider: AiProvider) = when (provider) {
+            AiProvider.GOOGLE -> KEY_GOOGLE_MODELS
+            AiProvider.GROQ -> KEY_GROQ_MODELS
+            else -> stringPreferencesKey("ai_models_json_${provider.name.lowercase()}")
+        }
+
+        private fun modelsTsKey(provider: AiProvider) = when (provider) {
+            AiProvider.GOOGLE -> KEY_GOOGLE_MODELS_TS
+            AiProvider.GROQ -> KEY_GROQ_MODELS_TS
+            else -> longPreferencesKey("ai_models_ts_${provider.name.lowercase()}")
+        }
 
         private val KEY_DRAFT_TEXT = stringPreferencesKey("ai_draft_text")
         private val KEY_DRAFT_PHOTO_URI = stringPreferencesKey("ai_draft_photo_uri")
         private val KEY_DRAFT_IS_LABEL = booleanPreferencesKey("ai_draft_is_label")
+        private val KEY_DRAFT_TARGET_DATE = stringPreferencesKey("ai_draft_target_date")
 
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_DESIGN_STYLE = stringPreferencesKey("design_style")
