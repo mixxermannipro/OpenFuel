@@ -29,14 +29,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # v4 statt v3 (v3 wird im Dezember 2026 abgeschaltet). Der neuere
-      # CodeQL-Bundle in v4 unterstuetzt die im Projekt genutzte Kotlin-Version
-      # 2.5 im Manual-Modus (v3/2.27.6 lehnte sie ab: "supports versions below 2.4.30").
+      # v4 statt v3 (v3 wird im Dezember 2026 abgeschaltet).
+      # Die stabile CodeQL-Version lehnt Kotlin 2.5 noch ab ("supports versions
+      # below 2.4.30"), daher voruebergehend latest-nightly. Sobald der stabile
+      # Bundle Kotlin 2.5 kann, die tools-Zeile entfernen (dann wieder stabil).
       - name: CodeQL initialisieren
         uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
           build-mode: manual
+          tools: latest-nightly
 
       # Die App erwartet eine debug.keystore im Projekt-Root (AI-Studio-Template).
       # Ohne diesen Schritt schlaegt validateSigningDebug fehl (Keystore not found).
