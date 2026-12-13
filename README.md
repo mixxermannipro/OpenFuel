@@ -10,7 +10,7 @@ Kein Abo. Kein Account. Keine Werbung. Deine Daten bleiben auf deinem Gerät.
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF.svg)](#technik)
 [![Privacy](https://img.shields.io/badge/Privacy-Local%20First-blue.svg)](PRIVACY.md)
 
-[**Landingpage**](https://mixxermannipro.github.io/OpenFuel/) · [Screenshots](#screenshots) · [Funktionen](#funktionen) · [Installation](#installation) · [Datenschutz](#datenschutz) · [Mitmachen](CONTRIBUTING.md)
+[**Landingpage**](https://openfuel.pages.dev/) · [Screenshots](#screenshots) · [Funktionen](#funktionen) · [Installation](#installation) · [Datenschutz](#datenschutz) · [Mitmachen](CONTRIBUTING.md)
 
 </div>
 
