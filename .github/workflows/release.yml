@@ -13,6 +13,11 @@ on:
         description: "Version, zum Beispiel v0.2.0"
         required: true
         type: string
+      dry_run:
+        description: "Trockenlauf: nur prüfen und bauen, KEIN Release veröffentlichen"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -41,7 +46,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -z "${KEYSTORE_PATH:-}" ]; then
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release-upload.jks"
             echo "KEYSTORE_PATH=${RUNNER_TEMP}/release-upload.jks" >> "$GITHUB_ENV"
             export KEYSTORE_PATH="${RUNNER_TEMP}/release-upload.jks"
@@ -51,6 +56,12 @@ jobs:
       - name: Gradle einrichten (mit Cache)
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Android SDK-Plattform und Build-Tools bereitstellen
+        run: |
+          SDKMANAGER_BIN="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER_BIN" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER_BIN" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
+
       - name: Debug-Keystore für Unit-Tests erzeugen
         run: |
           if [ ! -f debug.keystore ]; then
@@ -58,13 +69,14 @@ jobs:
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Unit-Tests ausführen
         run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Release-APK und AAB bauen
         env:
-          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH || secrets.KEYSTORE_PATH }}
+          # KEYSTORE_PATH kommt vom Signier-Schritt oben (GITHUB_ENV: entschluesselte Datei im Runner).
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease bundleRelease --stacktrace
@@ -72,6 +84,7 @@ jobs:
       - name: Release-Artefakte prüfen (Existenz, Version, minSdk, Signatur)
         id: artefakte
         run: |
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           VERSION="${{ github.event.inputs.version || github.ref_name }}"
           APK_SRC="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
           AAB_SRC="$(find app/build/outputs/bundle/release -maxdepth 2 -type f -name '*.aab' | head -n 1)"
@@ -94,7 +107,17 @@ jobs:
           ls -la release-artefakte
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
+      - name: Artefakte bei Trockenlauf hochladen (kein Release)
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-trockenlauf-${{ steps.artefakte.outputs.version }}
+          path: release-artefakte/*
+          if-no-files-found: error
+          retention-days: 14
+
       - name: GitHub Release erstellen
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.artefakte.outputs.version }}

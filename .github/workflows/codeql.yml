@@ -35,6 +35,17 @@ jobs:
           languages: java-kotlin
           build-mode: manual
 
+      # Die App erwartet eine debug.keystore im Projekt-Root (AI-Studio-Template).
+      # Ohne diesen Schritt schlaegt validateSigningDebug fehl (Keystore not found).
+      - name: Wegwerf-Debug-Keystore erzeugen (wie in Android CI)
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
       - name: App bauen (für CodeQL)
         run: ./gradlew assembleDebug --stacktrace
 
