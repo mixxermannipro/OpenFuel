@@ -41,6 +41,7 @@ data class LocalProduct(
 }
 
 enum class FoodSource(@StringRes val labelRes: Int) {
+    PERSONAL(R.string.source_personal),
     LABEL(R.string.source_label),
     LOCAL_DB(R.string.source_local_db),
     OPEN_FOOD_FACTS(R.string.source_off),
@@ -69,5 +70,10 @@ data class SearchProduct(
     val sugarPer100g: Double?,
     val saltPer100g: Double?,
     val microsPer100g: MicroNutrients,
-    val source: FoodSource
+    val source: FoodSource,
+    val unitSymbol: String = "g",
+    val gramsPerPiece: Double? = null,
+    val proteinUnknown: Boolean = false,
+    val carbsUnknown: Boolean = false,
+    val fatUnknown: Boolean = false
 )

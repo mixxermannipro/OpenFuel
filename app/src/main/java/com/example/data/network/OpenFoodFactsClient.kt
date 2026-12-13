@@ -11,15 +11,26 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-class OpenFoodFactsClient(
+sealed interface OffBarcodeResult {
+    data class Found(val product: SearchProduct) : OffBarcodeResult
+    data object NotFound : OffBarcodeResult
+    data class NetworkError(val message: String? = null) : OffBarcodeResult
+}
+
+sealed interface OffSearchResult {
+    data class Success(val products: List<SearchProduct>) : OffSearchResult
+    data class NetworkError(val message: String? = null) : OffSearchResult
+}
+
+open class OpenFoodFactsClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
 ) {
-    suspend fun lookupBarcode(barcode: String): SearchProduct? = withContext(Dispatchers.IO) {
+    open suspend fun lookupBarcodeResult(barcode: String): OffBarcodeResult = withContext(Dispatchers.IO) {
         val clean = barcode.trim().filter { it.isDigit() }
-        if (clean.isEmpty()) return@withContext null
+        if (clean.isEmpty()) return@withContext OffBarcodeResult.NotFound
 
         val url = "https://de.openfoodfacts.org/api/v2/product/$clean.json"
         val request = Request.Builder()
@@ -28,21 +39,33 @@ class OpenFoodFactsClient(
             .get()
             .build()
 
-        runCatching {
+        try {
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
+                if (response.code == 404) return@withContext OffBarcodeResult.NotFound
+                if (!response.isSuccessful) {
+                    return@withContext OffBarcodeResult.NetworkError("HTTP ${response.code}")
+                }
+                val body = response.body?.string() ?: return@withContext OffBarcodeResult.NotFound
                 val root = JSONObject(body)
-                if (root.optInt("status", 0) != 1) return@withContext null
-                val productObj = root.optJSONObject("product") ?: return@withContext null
-                parseProduct(productObj, clean)
+                if (root.optInt("status", 0) != 1) return@withContext OffBarcodeResult.NotFound
+                val productObj = root.optJSONObject("product") ?: return@withContext OffBarcodeResult.NotFound
+                val parsed = parseProduct(productObj, clean)
+                if (parsed != null) OffBarcodeResult.Found(parsed) else OffBarcodeResult.NotFound
             }
-        }.getOrNull()
+        } catch (e: Exception) {
+            OffBarcodeResult.NetworkError(e.message)
+        }
     }
 
-    suspend fun searchGerman(query: String, limit: Int = 18): List<SearchProduct> = withContext(Dispatchers.IO) {
+    open suspend fun lookupBarcode(barcode: String): SearchProduct? =
+        when (val result = lookupBarcodeResult(barcode)) {
+            is OffBarcodeResult.Found -> result.product
+            else -> null
+        }
+
+    open suspend fun searchGermanResult(query: String, limit: Int = 18): OffSearchResult = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        if (trimmed.length < 2) return@withContext emptyList()
+        if (trimmed.length < 2) return@withContext OffSearchResult.Success(emptyList())
 
         val url = "https://de.openfoodfacts.org/cgi/search.pl".toHttpUrl()
             .newBuilder()
@@ -65,21 +88,32 @@ class OpenFoodFactsClient(
             .get()
             .build()
 
-        runCatching {
+        try {
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                if (!response.isSuccessful) {
+                    return@withContext OffSearchResult.NetworkError("HTTP ${response.code}")
+                }
+                val body = response.body?.string() ?: return@withContext OffSearchResult.Success(emptyList())
                 val root = JSONObject(body)
-                val products = root.optJSONArray("products") ?: return@withContext emptyList()
-                buildList {
+                val products = root.optJSONArray("products") ?: return@withContext OffSearchResult.Success(emptyList())
+                val parsed = buildList {
                     for (i in 0 until products.length()) {
                         val obj = products.optJSONObject(i) ?: continue
                         parseProduct(obj, obj.optString("code", ""))?.let { add(it) }
                     }
                 }
+                OffSearchResult.Success(parsed)
             }
-        }.getOrDefault(emptyList())
+        } catch (e: Exception) {
+            OffSearchResult.NetworkError(e.message)
+        }
     }
+
+    open suspend fun searchGerman(query: String, limit: Int = 18): List<SearchProduct> =
+        when (val result = searchGermanResult(query, limit)) {
+            is OffSearchResult.Success -> result.products
+            is OffSearchResult.NetworkError -> emptyList()
+        }
 
     private fun parseProduct(obj: JSONObject, fallbackBarcode: String): SearchProduct? {
         val name = obj.optString("product_name_de").ifBlank { obj.optString("product_name") }.trim()

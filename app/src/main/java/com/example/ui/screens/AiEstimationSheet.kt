@@ -41,12 +41,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -56,7 +58,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,8 +89,13 @@ import com.example.data.model.AiEstimationResult
 import com.example.data.model.AiEstimationState
 import com.example.data.model.FoodSource
 import com.example.data.model.MealType
+import com.example.data.repository.NutritionRepository
+import com.example.domain.LabelNutritionDraft
+import com.example.domain.LabelNutritionNormalizer
+import com.example.domain.PortionCalculator
 import com.example.ui.components.AnimatedIntText
 import com.example.ui.components.LiquidGlassSheet
+import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.MacroPillChip
 import com.example.ui.components.springClickable
 import com.example.ui.i18n.LocalAppFormatting
@@ -100,56 +110,87 @@ fun AiEstimationSheet(
     visible: Boolean,
     photoMode: Boolean,
     initialLabelMode: Boolean,
+    initialBarcode: String?,
+    initialPersonalDraft: LabelNutritionDraft?,
     selectedMeal: MealType,
+    selectedDate: String = NutritionRepository.todayIso(),
     aiSettings: AiSettingsState,
     aiState: AiEstimationState,
     aiDraft: AiDraftState,
     hasActiveApiKey: Boolean,
     isOnline: Boolean,
+    isSaving: Boolean = false,
     onSelectMeal: (MealType) -> Unit,
-    onSaveDraft: (text: String, photoUri: String?, isLabelScan: Boolean) -> Unit,
+    onSaveDraft: (text: String, photoUri: String?, isLabelScan: Boolean, targetDate: String) -> Unit,
     onClearDraft: () -> Unit,
-    onStartEstimation: (userText: String, photoUri: Uri?, isLabelScan: Boolean) -> Unit,
+    onStartEstimation: (userText: String, photoUri: Uri?, isLabelScan: Boolean, labelBarcode: String?, targetDate: String) -> Unit,
     onUpdateItem: (AiEstimatedItem) -> Unit,
+    onAddCustomItem: (name: String, portionGrams: Double, kcalPer100g: Double, proteinPer100g: Double, carbsPer100g: Double, fatPer100g: Double) -> Unit,
     onApplyAssumption: (AssumptionChipKind) -> Unit,
     onRemoveItem: (String) -> Unit,
-    onSaveItems: (MealType) -> Unit,
+    onSaveItems: (MealType, updateSavedTemplates: Boolean, targetDate: String, onSaved: () -> Unit) -> Unit,
+    onOpenManualEntry: () -> Unit,
+    onConfirmPersonalProduct: (LabelNutritionDraft, MealType?, Double?, String, () -> Unit) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val glass = LocalGlassTokens.current
     val fmt = LocalAppFormatting.current
     val context = LocalContext.current
+    val reducedMotion = LocalReducedMotion.current
 
     var noteText by remember { mutableStateOf("") }
     var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var isLabelScan by remember { mutableStateOf(false) }
+    var manualLabelMode by remember { mutableStateOf(false) }
     var restoredFromDraft by remember { mutableStateOf(false) }
+    var draftTargetDate by remember(selectedDate) { mutableStateOf(selectedDate) }
+    var cameraDenied by remember { mutableStateOf(false) }
+    var voiceUnavailable by remember { mutableStateOf(false) }
+    var showDiscardResultDialog by remember { mutableStateOf(false) }
 
-    // Restore persisted draft automatically whenever sheet opens
-    LaunchedEffect(visible, photoMode, initialLabelMode) {
+    val isLocalLoopbackCustom = aiSettings.selectedProvider == com.example.data.model.AiProvider.CUSTOM &&
+        aiSettings.customBaseUrl.trim().lowercase().let {
+            it.startsWith("http://127.0.0.1") || it.startsWith("http://localhost") || it.startsWith("http://10.0.2.2")
+        }
+    val providerReachable = isOnline || isLocalLoopbackCustom
+    val providerHasCredentials = hasActiveApiKey || !aiSettings.selectedProvider.requiresApiKey
+    val canUseAiLabelScan = providerReachable && providerHasCredentials
+
+    // Restore persisted draft (preserving its original targetDate across restarts & midnight!)
+    // or open directly in manual label editor when offline / without AI key.
+    LaunchedEffect(visible, photoMode, initialLabelMode, initialBarcode, initialPersonalDraft, canUseAiLabelScan) {
         if (visible) {
+            cameraDenied = false
+            voiceUnavailable = false
             if (initialLabelMode) {
                 isLabelScan = true
-                if (aiDraft.hasContent) {
+                manualLabelMode = !canUseAiLabelScan || initialPersonalDraft != null
+                if (!manualLabelMode && aiDraft.hasContent && initialBarcode == null) {
                     noteText = aiDraft.text
                     selectedPhotoUri = aiDraft.photoUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    draftTargetDate = aiDraft.targetDate?.takeIf { it.isNotBlank() } ?: selectedDate
                     restoredFromDraft = true
                 } else {
                     noteText = ""
                     selectedPhotoUri = null
+                    draftTargetDate = selectedDate
                     restoredFromDraft = false
                 }
             } else if (aiDraft.hasContent) {
                 noteText = aiDraft.text
                 selectedPhotoUri = if (photoMode) aiDraft.photoUri?.let { runCatching { Uri.parse(it) }.getOrNull() } else null
                 isLabelScan = photoMode && aiDraft.isLabelScan
+                manualLabelMode = false
+                draftTargetDate = aiDraft.targetDate?.takeIf { it.isNotBlank() } ?: selectedDate
                 restoredFromDraft = true
             } else {
                 noteText = ""
                 selectedPhotoUri = null
                 isLabelScan = false
+                manualLabelMode = false
+                draftTargetDate = selectedDate
                 restoredFromDraft = false
             }
         }
@@ -160,7 +201,7 @@ fun AiEstimationSheet(
     ) { uri ->
         if (uri != null) {
             selectedPhotoUri = uri
-            onSaveDraft(noteText, uri.toString(), isLabelScan)
+            onSaveDraft(noteText, uri.toString(), isLabelScan, draftTargetDate)
         }
     }
 
@@ -169,7 +210,7 @@ fun AiEstimationSheet(
     ) { success ->
         if (success) {
             selectedPhotoUri = pendingCameraUri
-            onSaveDraft(noteText, pendingCameraUri?.toString(), isLabelScan)
+            onSaveDraft(noteText, pendingCameraUri?.toString(), isLabelScan, draftTargetDate)
         }
     }
 
@@ -177,9 +218,12 @@ fun AiEstimationSheet(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            cameraDenied = false
             val uri = createTempPhotoUri(context)
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
+        } else {
+            cameraDenied = true
         }
     }
 
@@ -195,30 +239,69 @@ fun AiEstimationSheet(
             if (!spoken.isNullOrBlank()) {
                 val updated = if (noteText.isBlank()) spoken else "$noteText, $spoken"
                 noteText = updated
-                onSaveDraft(updated, selectedPhotoUri?.toString(), isLabelScan)
+                onSaveDraft(updated, selectedPhotoUri?.toString(), isLabelScan, draftTargetDate)
             }
         }
     }
 
     val sheetTitle = when {
+        photoMode && isLabelScan && manualLabelMode -> tr(R.string.label_manual_product_title)
         photoMode && isLabelScan -> tr(R.string.ai_sheet_title_label)
         photoMode -> tr(R.string.ai_sheet_title_photo)
         else -> tr(R.string.ai_sheet_title_write)
     }
 
+    val sheetSubtitle = when {
+        aiState is AiEstimationState.Success -> tr(R.string.ai_finished_in, aiState.result.durationSeconds)
+        photoMode && isLabelScan && !initialBarcode.isNullOrBlank() -> tr(R.string.label_barcode_subtitle, initialBarcode)
+        photoMode && isLabelScan && manualLabelMode -> tr(R.string.label_manual_product_subtitle)
+        else -> "${aiSettings.selectedProvider.displayName} · ${aiSettings.currentModelId()}"
+    }
+
+    val hasUnsavedAiResult = aiState is AiEstimationState.Success && aiState.result.labelDraft == null && aiState.result.items.isNotEmpty()
+
+    if (showDiscardResultDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardResultDialog = false },
+            title = { Text(tr(R.string.review_discard_title)) },
+            text = { Text(tr(R.string.review_discard_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardResultDialog = false
+                        onReset()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("ai_discard_confirm")
+                ) {
+                    Text(tr(R.string.review_discard_confirm), color = glass.warning)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDiscardResultDialog = false },
+                    modifier = Modifier.testTag("ai_discard_keep")
+                ) {
+                    Text(tr(R.string.review_continue_editing), color = glass.mint)
+                }
+            }
+        )
+    }
+
     LiquidGlassSheet(
         visible = visible,
         title = sheetTitle,
-        subtitle = when (aiState) {
-            is AiEstimationState.Success -> tr(R.string.ai_finished_in, aiState.result.durationSeconds)
-            else -> "${aiSettings.selectedProvider.displayName} · ${aiSettings.currentModelId()}"
-        },
+        subtitle = sheetSubtitle,
         onDismiss = {
-            if (aiState !is AiEstimationState.Success && (noteText.isNotBlank() || selectedPhotoUri != null)) {
-                onSaveDraft(noteText, selectedPhotoUri?.toString(), photoMode && isLabelScan)
+            if (hasUnsavedAiResult) {
+                showDiscardResultDialog = true
+            } else {
+                if (aiState !is AiEstimationState.Success && !manualLabelMode && (noteText.isNotBlank() || selectedPhotoUri != null)) {
+                    onSaveDraft(noteText, selectedPhotoUri?.toString(), photoMode && isLabelScan, draftTargetDate)
+                }
+                onReset()
+                onDismiss()
             }
-            onReset()
-            onDismiss()
         }
     ) {
         Column(
@@ -227,9 +310,34 @@ fun AiEstimationSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            when (aiState) {
+            val activeLabelDraftFromScan = (aiState as? AiEstimationState.Success)?.result?.labelDraft
+            if (photoMode && isLabelScan && (manualLabelMode || activeLabelDraftFromScan != null)) {
+                val editorDraft = activeLabelDraftFromScan?.let { scanned ->
+                    if (scanned.barcode.isNullOrBlank() && !initialBarcode.isNullOrBlank()) {
+                        scanned.copy(barcode = LabelNutritionNormalizer.normalizeBarcode(initialBarcode))
+                    } else scanned
+                } ?: initialPersonalDraft ?: LabelNutritionDraft(
+                    barcode = LabelNutritionNormalizer.normalizeBarcode(initialBarcode)
+                )
+                PersonalProductLabelEditor(
+                    initialDraft = editorDraft,
+                    selectedMeal = selectedMeal,
+                    showSwitchToScanButton = canUseAiLabelScan && activeLabelDraftFromScan == null,
+                    onSelectMeal = onSelectMeal,
+                    onSwitchToScan = { manualLabelMode = false },
+                    onConfirmSave = { confirmedDraft, logMeal, portion ->
+                        onConfirmPersonalProduct(confirmedDraft, logMeal, portion, draftTargetDate) {
+                            onDismiss()
+                        }
+                    },
+                    onCancel = {
+                        onReset()
+                        onDismiss()
+                    }
+                )
+            } else when (aiState) {
                 is AiEstimationState.Idle, is AiEstimationState.Error -> {
-                    if (!isOnline) {
+                    if (!providerReachable) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -245,51 +353,107 @@ fun AiEstimationSheet(
                         }
                     }
 
-                    if (!hasActiveApiKey) {
-                        Box(
+                    if (!providerHasCredentials) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(glass.carbsContainer)
                                 .border(0.75.dp, glass.carbs.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                .padding(12.dp)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = tr(R.string.ai_no_key_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = glass.carbs
                             )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .springClickable(RoundedCornerShape(12.dp)) {
+                                        onReset()
+                                        onOpenManualEntry()
+                                    }
+                                    .background(glass.surfaceElevated)
+                                    .border(0.75.dp, glass.carbs.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .testTag("ai_open_manual_no_key")
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tr(R.string.ai_open_manual_without_key),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = glass.carbs
+                                )
+                            }
                         }
                     }
 
-                    // Draft restored indicator pill
+                    // Draft restored & original targetDate indicator (never silently re-dates across midnight)
                     if (restoredFromDraft && (noteText.isNotBlank() || selectedPhotoUri != null)) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(glass.proteinContainer)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Restore, contentDescription = null, tint = glass.protein, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr(R.string.ai_draft_restored), style = MaterialTheme.typography.labelSmall, color = glass.protein)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Restore, contentDescription = null, tint = glass.protein, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(tr(R.string.ai_draft_restored), style = MaterialTheme.typography.labelSmall, color = glass.protein)
+                                }
+                                Text(
+                                    text = tr(R.string.ai_clear_draft),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = glass.textSecondary,
+                                    modifier = Modifier
+                                        .springClickable(RoundedCornerShape(8.dp)) {
+                                            noteText = ""
+                                            selectedPhotoUri = null
+                                            restoredFromDraft = false
+                                            draftTargetDate = selectedDate
+                                            onClearDraft()
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
                             }
+                            if (draftTargetDate != NutritionRepository.todayIso()) {
+                                Text(
+                                    text = tr(R.string.ai_draft_for_date_fmt, fmt.formatDate(draftTargetDate)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = glass.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    // Honest pre-send disclosure for Photo, Label, AND Text/Voice before anything leaves the device
+                    if (!(photoMode && isLabelScan)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(glass.subtleFill)
+                                .border(0.75.dp, glass.border, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
                             Text(
-                                text = tr(R.string.ai_clear_draft),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = glass.textSecondary,
-                                modifier = Modifier
-                                    .springClickable(RoundedCornerShape(8.dp)) {
-                                        noteText = ""
-                                        selectedPhotoUri = null
-                                        restoredFromDraft = false
-                                        onClearDraft()
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                text = if (photoMode) {
+                                    tr(R.string.ai_presend_disclosure_photo, aiSettings.selectedProvider.displayName)
+                                } else {
+                                    tr(R.string.ai_presend_disclosure_text, aiSettings.selectedProvider.displayName)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glass.textSecondary
                             )
                         }
                     }
@@ -308,7 +472,7 @@ fun AiEstimationSheet(
                                 selected = !isLabelScan,
                                 onClick = {
                                     isLabelScan = false
-                                    onSaveDraft(noteText, selectedPhotoUri?.toString(), false)
+                                    onSaveDraft(noteText, selectedPhotoUri?.toString(), false, draftTargetDate)
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -318,18 +482,55 @@ fun AiEstimationSheet(
                                 selected = isLabelScan,
                                 onClick = {
                                     isLabelScan = true
-                                    onSaveDraft(noteText, selectedPhotoUri?.toString(), true)
+                                    onSaveDraft(noteText, selectedPhotoUri?.toString(), true, draftTargetDate)
                                 },
                                 modifier = Modifier.weight(1f)
                             )
                         }
 
                         if (isLabelScan) {
-                            Text(
-                                text = tr(R.string.ai_label_hint),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = glass.mint
-                            )
+                            // Honest privacy disclosure: AI label scan sends the chosen photo to the selected provider
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(glass.subtleFill)
+                                    .border(0.75.dp, glass.border, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = tr(R.string.ai_label_provider_disclosure, aiSettings.selectedProvider.displayName),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.textSecondary
+                                )
+                                if (!initialBarcode.isNullOrBlank()) {
+                                    MacroPillChip(
+                                        label = tr(R.string.label_barcode_subtitle, initialBarcode),
+                                        color = glass.mint,
+                                        containerColor = glass.mintContainer
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .springClickable(RoundedCornerShape(12.dp)) {
+                                            manualLabelMode = true
+                                        }
+                                        .background(glass.mintContainer)
+                                        .border(0.75.dp, glass.mint.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                        .testTag("label_switch_to_manual_btn")
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tr(R.string.label_enter_manually_instead),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.mint
+                                    )
+                                }
+                            }
                         }
 
                         if (selectedPhotoUri != null) {
@@ -422,6 +623,13 @@ fun AiEstimationSheet(
                                 Text(tr(R.string.ai_from_gallery), style = MaterialTheme.typography.labelLarge, color = glass.textPrimary)
                             }
                         }
+                        if (cameraDenied) {
+                            Text(
+                                text = tr(R.string.ai_camera_denied_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glass.warning
+                            )
+                        }
                     }
 
                     // Input box + Voice Input button
@@ -430,7 +638,7 @@ fun AiEstimationSheet(
                             value = noteText,
                             onValueChange = {
                                 noteText = it
-                                onSaveDraft(it, selectedPhotoUri?.toString(), photoMode && isLabelScan)
+                                onSaveDraft(it, selectedPhotoUri?.toString(), photoMode && isLabelScan, draftTargetDate)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -458,9 +666,9 @@ fun AiEstimationSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp)
+                                .height(48.dp)
                                 .springClickable(RoundedCornerShape(14.dp)) {
-                                    runCatching {
+                                    val launched = runCatching {
                                         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                                             putExtra(RecognizerIntent.EXTRA_LANGUAGE, fmt.language.speechTag)
@@ -468,6 +676,7 @@ fun AiEstimationSheet(
                                         }
                                         speechLauncher.launch(intent)
                                     }
+                                    voiceUnavailable = launched.isFailure
                                 }
                                 .background(glass.proteinContainer)
                                 .border(0.75.dp, glass.protein.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
@@ -479,35 +688,94 @@ fun AiEstimationSheet(
                             Spacer(Modifier.width(6.dp))
                             Text(tr(R.string.voice_input), style = MaterialTheme.typography.labelLarge, color = glass.protein)
                         }
-                    }
 
-                    if (aiState is AiEstimationState.Error) {
-                        val plainErr = aiState.errorKind?.let { tr(it.messageRes) } ?: aiState.message
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(glass.warningContainer)
-                                .border(0.75.dp, glass.warning.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                .padding(12.dp)
-                        ) {
+                        if (voiceUnavailable) {
                             Text(
-                                text = plainErr,
-                                style = MaterialTheme.typography.bodySmall,
+                                text = tr(R.string.ai_voice_unavailable_hint),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = glass.warning
                             )
                         }
                     }
 
-                    val canStart = isOnline && if (photoMode) {
+                    val canStart = providerReachable && if (photoMode) {
                         if (isLabelScan) selectedPhotoUri != null
                         else selectedPhotoUri != null || noteText.isNotBlank()
                     } else {
                         noteText.isNotBlank()
                     }
 
+                    if (aiState is AiEstimationState.Error) {
+                        val plainErr = aiState.errorKind?.let { tr(it.messageRes) } ?: aiState.message
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(glass.warningContainer)
+                                .border(0.75.dp, glass.warning.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = plainErr,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = glass.warning
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (canStart) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .springClickable(RoundedCornerShape(12.dp)) {
+                                                onStartEstimation(
+                                                    noteText,
+                                                    selectedPhotoUri,
+                                                    photoMode && isLabelScan,
+                                                    if (photoMode && isLabelScan) initialBarcode else null,
+                                                    draftTargetDate
+                                                )
+                                            }
+                                            .background(glass.surfaceElevated)
+                                            .border(0.75.dp, glass.warning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                            .testTag("ai_error_retry_btn"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(tr(R.string.retry), style = MaterialTheme.typography.labelMedium, color = glass.warning)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .springClickable(RoundedCornerShape(12.dp)) {
+                                            onReset()
+                                            onOpenManualEntry()
+                                        }
+                                        .background(glass.surfaceElevated)
+                                        .border(0.75.dp, glass.border, RoundedCornerShape(12.dp))
+                                        .testTag("ai_error_manual_btn"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(tr(R.string.mode_manual), style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
+                                }
+                            }
+                        }
+                    }
+
                     Button(
-                        onClick = { onStartEstimation(noteText, selectedPhotoUri, photoMode && isLabelScan) },
+                        onClick = {
+                            onStartEstimation(
+                                noteText,
+                                selectedPhotoUri,
+                                photoMode && isLabelScan,
+                                if (photoMode && isLabelScan) initialBarcode else null,
+                                draftTargetDate
+                            )
+                        },
                         enabled = canStart,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -535,7 +803,7 @@ fun AiEstimationSheet(
                 is AiEstimationState.Running -> {
                     val animProgress by animateFloatAsState(
                         targetValue = aiState.progress.coerceIn(0.05f, 0.96f),
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 220f),
+                        animationSpec = if (reducedMotion) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.85f, stiffness = 220f),
                         label = "aiProgress"
                     )
                     Column(
@@ -590,13 +858,17 @@ fun AiEstimationSheet(
                     AiResultOverview(
                         result = aiState.result,
                         selectedMeal = selectedMeal,
+                        targetDate = draftTargetDate,
+                        isSaving = isSaving,
                         onSelectMeal = onSelectMeal,
                         onUpdateItem = onUpdateItem,
+                        onAddCustomItem = onAddCustomItem,
                         onApplyAssumption = onApplyAssumption,
                         onRemoveItem = onRemoveItem,
-                        onSave = {
-                            onSaveItems(selectedMeal)
-                            onDismiss()
+                        onSave = { updateTemplates ->
+                            onSaveItems(selectedMeal, updateTemplates, draftTargetDate) {
+                                onDismiss()
+                            }
                         },
                         onRetry = onReset
                     )
@@ -653,16 +925,28 @@ private fun ModePill(
 private fun AiResultOverview(
     result: AiEstimationResult,
     selectedMeal: MealType,
+    targetDate: String,
+    isSaving: Boolean,
     onSelectMeal: (MealType) -> Unit,
     onUpdateItem: (AiEstimatedItem) -> Unit,
+    onAddCustomItem: (name: String, portionGrams: Double, kcalPer100g: Double, proteinPer100g: Double, carbsPer100g: Double, fatPer100g: Double) -> Unit,
     onApplyAssumption: (AssumptionChipKind) -> Unit,
     onRemoveItem: (String) -> Unit,
-    onSave: () -> Unit,
+    onSave: (updateSavedTemplates: Boolean) -> Unit,
     onRetry: () -> Unit
 ) {
     val glass = LocalGlassTokens.current
     val fmt = LocalAppFormatting.current
     var showMicros by remember { mutableStateOf(false) }
+    // One-time meal edits by default; updating saved templates requires explicit opt-in
+    var updateSavedTemplates by remember { mutableStateOf(false) }
+    var showAddIngredient by remember { mutableStateOf(false) }
+    var newIngName by remember { mutableStateOf("") }
+    var newIngGrams by remember { mutableStateOf("100") }
+    var newIngKcal100 by remember { mutableStateOf("") }
+    var newIngProtein100 by remember { mutableStateOf("") }
+    var newIngCarbs100 by remember { mutableStateOf("") }
+    var newIngFat100 by remember { mutableStateOf("") }
 
     val totalP = result.totalProtein
     val totalC = result.totalCarbs
@@ -672,6 +956,11 @@ private fun AiResultOverview(
     val cPct = ((totalC * 4.0 / macroKcalSum) * 100.0).roundToInt()
     val fPct = ((totalF * 9.0 / macroKcalSum) * 100.0).roundToInt()
 
+    val reusedCount = result.items.count { it.reusedSavedCorrection }
+    val editedCount = result.items.count { it.editedInSession }
+    val localOrLabelCount = result.items.count { !it.reusedSavedCorrection && !it.editedInSession && (it.fromLabelScan || it.matchedLocalDb) }
+    val freshAiCount = result.items.count { it.resolvedSource == FoodSource.AI }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -679,14 +968,33 @@ private fun AiResultOverview(
             .background(glass.mintContainer)
             .border(0.75.dp, glass.mint.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = glass.mint, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = tr(R.string.ai_finished_in, result.durationSeconds),
+                style = MaterialTheme.typography.labelLarge,
+                color = glass.mint
+            )
+            if (targetDate != NutritionRepository.todayIso()) {
+                Text(
+                    text = tr(R.string.ai_draft_for_date_fmt, fmt.formatDate(targetDate)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glass.textSecondary
+                )
+            }
+        }
+        MacroPillChip(
+            label = tr(R.string.ai_estimate_badge),
+            color = glass.textPrimary,
+            containerColor = glass.surfaceElevated
+        )
         Text(
-            text = tr(R.string.ai_finished_in, result.durationSeconds),
-            style = MaterialTheme.typography.labelLarge,
-            color = glass.mint
+            text = result.providerUsed.displayName,
+            style = MaterialTheme.typography.labelSmall,
+            color = glass.textSecondary
         )
     }
 
@@ -718,6 +1026,41 @@ private fun AiResultOverview(
                 style = MaterialTheme.typography.labelMedium,
                 color = glass.textSecondary
             )
+        }
+
+        // Sources & origin summary right beside the totals
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (reusedCount > 0) {
+                MacroPillChip(
+                    label = tr(R.string.ai_source_summary_reused, reusedCount),
+                    color = glass.protein,
+                    containerColor = glass.proteinContainer
+                )
+            }
+            if (freshAiCount > 0) {
+                MacroPillChip(
+                    label = tr(R.string.ai_source_summary_new_ai, freshAiCount),
+                    color = glass.textSecondary,
+                    containerColor = glass.surfaceElevated
+                )
+            }
+            if (localOrLabelCount > 0) {
+                MacroPillChip(
+                    label = tr(R.string.ai_source_summary_verified, localOrLabelCount),
+                    color = glass.mint,
+                    containerColor = glass.mintContainer
+                )
+            }
+            if (editedCount > 0) {
+                MacroPillChip(
+                    label = tr(R.string.ai_source_summary_edited, editedCount),
+                    color = glass.carbs,
+                    containerColor = glass.carbsContainer
+                )
+            }
         }
 
         MacroSegmentedBar(proteinG = totalP, carbsG = totalC, fatG = totalF)
@@ -755,6 +1098,12 @@ private fun AiResultOverview(
                     color = glass.textSecondary
                 )
             }
+        } else {
+            Text(
+                text = tr(R.string.ai_assumptions_none),
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.textTertiary
+            )
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -796,6 +1145,154 @@ private fun AiResultOverview(
             onUpdate = onUpdateItem,
             onRemove = { onRemoveItem(item.id) }
         )
+    }
+
+    // Add an extra ingredient before saving (updates totals live)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(glass.subtleFill)
+            .border(0.75.dp, glass.border, RoundedCornerShape(16.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .springClickable(RoundedCornerShape(16.dp)) { showAddIngredient = !showAddIngredient }
+                .testTag("ai_add_ingredient_toggle")
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Add, contentDescription = null, tint = glass.mint, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = tr(R.string.ai_add_ingredient_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = glass.mint
+                )
+            }
+            Icon(
+                imageVector = if (showAddIngredient) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = glass.textSecondary
+            )
+        }
+        AnimatedVisibility(visible = showAddIngredient) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HorizontalDivider(color = glass.divider)
+                OutlinedTextField(
+                    value = newIngName,
+                    onValueChange = { newIngName = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_add_ingredient_name"),
+                    label = { Text(tr(R.string.manual_name_label)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = glass.mint,
+                        unfocusedBorderColor = glass.border
+                    )
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newIngGrams,
+                        onValueChange = { newIngGrams = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text(tr(R.string.edit_entry_grams)) },
+                        suffix = { Text("g", color = glass.textTertiary) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                    OutlinedTextField(
+                        value = newIngKcal100,
+                        onValueChange = { newIngKcal100 = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("kcal / 100g") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = newIngProtein100,
+                        onValueChange = { newIngProtein100 = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("${tr(R.string.macro_protein_short)}/100g") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                    OutlinedTextField(
+                        value = newIngCarbs100,
+                        onValueChange = { newIngCarbs100 = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("${tr(R.string.macro_carbs_short)}/100g") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                    OutlinedTextField(
+                        value = newIngFat100,
+                        onValueChange = { newIngFat100 = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("${tr(R.string.macro_fat_short)}/100g") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                }
+                val canAddIng = newIngName.trim().isNotBlank() &&
+                    (newIngGrams.replace(",", ".").toDoubleOrNull() ?: 0.0) > 0.0 &&
+                    (newIngKcal100.replace(",", ".").toDoubleOrNull() ?: -1.0) >= 0.0
+                Button(
+                    onClick = {
+                        onAddCustomItem(
+                            newIngName.trim(),
+                            newIngGrams.replace(",", ".").toDoubleOrNull() ?: 100.0,
+                            newIngKcal100.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                            newIngProtein100.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                            newIngCarbs100.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                            newIngFat100.replace(",", ".").toDoubleOrNull() ?: 0.0
+                        )
+                        newIngName = ""
+                        newIngGrams = "100"
+                        newIngKcal100 = ""
+                        newIngProtein100 = ""
+                        newIngCarbs100 = ""
+                        newIngFat100 = ""
+                        showAddIngredient = false
+                    },
+                    enabled = canAddIng,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("ai_add_ingredient_confirm"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = glass.mintContainer,
+                        contentColor = glass.mint
+                    )
+                ) {
+                    Text(tr(R.string.add), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
     }
 
     val microRows = result.totalMicros.toDisplayRows().filter { it.value != null && it.value > 0.0 }
@@ -863,6 +1360,49 @@ private fun AiResultOverview(
         }
     }
 
+    // Opt-in toggle: by default edits apply ONLY to this meal and never overwrite saved templates
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(glass.subtleFill)
+            .border(0.75.dp, glass.border, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = tr(R.string.template_update_toggle_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = glass.textPrimary
+            )
+            Text(
+                text = tr(R.string.template_update_toggle_subtitle),
+                style = MaterialTheme.typography.labelSmall,
+                color = glass.textSecondary
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = updateSavedTemplates,
+            onCheckedChange = { updateSavedTemplates = it },
+            modifier = Modifier.testTag("ai_update_template_switch"),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = glass.onAccent,
+                checkedTrackColor = glass.mint
+            )
+        )
+    }
+
+    if (result.items.size > 1) {
+        Text(
+            text = tr(R.string.ai_recents_relog_note),
+            style = MaterialTheme.typography.labelSmall,
+            color = glass.textTertiary
+        )
+    }
+
     MealSelectorRow(selectedMeal = selectedMeal, onSelect = onSelectMeal)
 
     Row(
@@ -881,8 +1421,8 @@ private fun AiResultOverview(
             Text(tr(R.string.new_entry), style = MaterialTheme.typography.labelLarge, color = glass.textSecondary)
         }
         Button(
-            onClick = onSave,
-            enabled = result.items.isNotEmpty(),
+            onClick = { onSave(updateSavedTemplates) },
+            enabled = result.items.isNotEmpty() && !isSaving,
             modifier = Modifier
                 .weight(0.66f)
                 .height(48.dp)
@@ -893,7 +1433,9 @@ private fun AiResultOverview(
                 contentColor = glass.onAccent
             )
         ) {
-            val saveLabel = if (result.items.size == 1) {
+            val saveLabel = if (isSaving) {
+                tr(R.string.review_saving)
+            } else if (result.items.size == 1) {
                 tr(R.string.ai_save_items, 1)
             } else {
                 tr(R.string.ai_save_items_plural, result.items.size)
@@ -967,6 +1509,12 @@ private fun EditableEstimatedItemCard(
     var gramsField by remember(item.id, item.portionGrams) {
         mutableStateOf(item.portionGrams.roundToInt().toString())
     }
+    var showDetailEditor by remember(item.id) { mutableStateOf(false) }
+    var nameField by remember(item.id, item.name) { mutableStateOf(item.name) }
+    var kcal100Field by remember(item.id, item.kcalPer100g) { mutableStateOf(item.kcalPer100g.roundToInt().toString()) }
+    var p100Field by remember(item.id, item.proteinPer100g) { mutableStateOf(item.proteinPer100g.roundToInt().toString()) }
+    var c100Field by remember(item.id, item.carbsPer100g) { mutableStateOf(item.carbsPer100g.roundToInt().toString()) }
+    var f100Field by remember(item.id, item.fatPer100g) { mutableStateOf(item.fatPer100g.roundToInt().toString()) }
 
     Column(
         modifier = Modifier
@@ -992,17 +1540,28 @@ private fun EditableEstimatedItemCard(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    MacroPillChip(
-                        label = tr(source.labelRes),
-                        color = if (isTrusted) glass.mint else glass.textSecondary,
-                        containerColor = if (isTrusted) glass.mintContainer else glass.surfaceElevated
-                    )
-                    if (item.fromUserCorrection) {
-                        MacroPillChip(
-                            label = tr(R.string.source_correction_applied),
-                            color = glass.protein,
-                            containerColor = glass.proteinContainer
-                        )
+                    when {
+                        item.reusedSavedCorrection -> {
+                            MacroPillChip(
+                                label = tr(R.string.source_reused_own_value),
+                                color = glass.protein,
+                                containerColor = glass.proteinContainer
+                            )
+                        }
+                        item.editedInSession -> {
+                            MacroPillChip(
+                                label = tr(R.string.source_edited_for_meal),
+                                color = glass.carbs,
+                                containerColor = glass.carbsContainer
+                            )
+                        }
+                        else -> {
+                            MacroPillChip(
+                                label = tr(source.labelRes),
+                                color = if (isTrusted) glass.mint else glass.textSecondary,
+                                containerColor = if (isTrusted) glass.mintContainer else glass.surfaceElevated
+                            )
+                        }
                     }
                     if (item.brand.isNotBlank()) {
                         Text(
@@ -1022,7 +1581,20 @@ private fun EditableEstimatedItemCard(
                 style = MaterialTheme.typography.titleMedium,
                 color = glass.textPrimary
             )
-            IconButton(onClick = onRemove, modifier = Modifier.size(40.dp)) {
+            IconButton(
+                onClick = { showDetailEditor = !showDetailEditor },
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("ai_item_edit_details_${item.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = tr(R.string.edit),
+                    tint = if (showDetailEditor) glass.mint else glass.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(onClick = onRemove, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = tr(R.string.delete),
@@ -1045,7 +1617,7 @@ private fun EditableEstimatedItemCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(48.dp)
                     .springClickable(CircleShape) {
                         val next = (item.portionGrams - 10.0).coerceAtLeast(5.0)
                         onUpdate(item.copy(portionGrams = next))
@@ -1059,9 +1631,9 @@ private fun EditableEstimatedItemCard(
             OutlinedTextField(
                 value = gramsField,
                 onValueChange = { txt ->
-                    val filtered = txt.filter { it.isDigit() }.take(4)
+                    val filtered = txt.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
                     gramsField = filtered
-                    filtered.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { g ->
+                    PortionCalculator.parseDecimal(filtered)?.takeIf { it > 0.0 }?.let { g ->
                         onUpdate(item.copy(portionGrams = g))
                     }
                 },
@@ -1069,7 +1641,7 @@ private fun EditableEstimatedItemCard(
                 suffix = { Text("g", style = MaterialTheme.typography.labelSmall, color = glass.textSecondary) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.labelLarge.copy(color = glass.textPrimary),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = glass.mint,
@@ -1079,7 +1651,7 @@ private fun EditableEstimatedItemCard(
 
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(48.dp)
                     .springClickable(CircleShape) {
                         val next = (item.portionGrams + 10.0).coerceAtMost(2500.0)
                         onUpdate(item.copy(portionGrams = next))
@@ -1096,6 +1668,99 @@ private fun EditableEstimatedItemCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = glass.textTertiary
             )
+        }
+
+        AnimatedVisibility(visible = showDetailEditor) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HorizontalDivider(color = glass.divider)
+                OutlinedTextField(
+                    value = nameField,
+                    onValueChange = { txt ->
+                        nameField = txt
+                        if (txt.trim().isNotBlank()) {
+                            onUpdate(item.copy(name = txt.trim()))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(tr(R.string.edit_entry_name)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = kcal100Field,
+                        onValueChange = { txt ->
+                            val clean = txt.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5)
+                            kcal100Field = clean
+                            clean.replace(",", ".").toDoubleOrNull()?.takeIf { it >= 0.0 }?.let { v ->
+                                onUpdate(item.copy(kcalPer100g = v))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("kcal/100g", style = MaterialTheme.typography.labelSmall) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                    OutlinedTextField(
+                        value = p100Field,
+                        onValueChange = { txt ->
+                            val clean = txt.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5)
+                            p100Field = clean
+                            clean.replace(",", ".").toDoubleOrNull()?.takeIf { it >= 0.0 }?.let { v ->
+                                onUpdate(item.copy(proteinPer100g = v))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("$pShort/100g", style = MaterialTheme.typography.labelSmall) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = c100Field,
+                        onValueChange = { txt ->
+                            val clean = txt.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5)
+                            c100Field = clean
+                            clean.replace(",", ".").toDoubleOrNull()?.takeIf { it >= 0.0 }?.let { v ->
+                                onUpdate(item.copy(carbsPer100g = v))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("$cShort/100g", style = MaterialTheme.typography.labelSmall) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                    OutlinedTextField(
+                        value = f100Field,
+                        onValueChange = { txt ->
+                            val clean = txt.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5)
+                            f100Field = clean
+                            clean.replace(",", ".").toDoubleOrNull()?.takeIf { it >= 0.0 }?.let { v ->
+                                onUpdate(item.copy(fatPer100g = v))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("$fShort/100g", style = MaterialTheme.typography.labelSmall) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = glass.mint, unfocusedBorderColor = glass.border)
+                    )
+                }
+            }
         }
     }
 }

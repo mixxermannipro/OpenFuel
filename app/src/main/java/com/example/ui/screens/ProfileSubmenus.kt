@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -48,6 +49,8 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.animation.core.snap
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,9 +58,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -84,6 +91,8 @@ import androidx.health.connect.client.PermissionController
 import com.example.R
 import com.example.data.local.AiSettingsState
 import com.example.data.local.AppPreferencesState
+import com.example.data.local.BackupImportMode
+import com.example.data.local.BackupImportPreview
 import com.example.data.local.UserProfileEntity
 import com.example.data.local.VaultKeySummary
 import com.example.data.model.AiProvider
@@ -94,6 +103,7 @@ import com.example.health.HealthConnectStatus
 import com.example.ui.components.BirthDateSliderPicker
 import com.example.ui.components.HapticEngine
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.ModernRulerSlider
 import com.example.ui.components.springClickable
 import com.example.ui.i18n.AppAccentColor
@@ -123,11 +133,18 @@ internal fun ProfileSubmenuHost(
     isRefreshingModels: Boolean,
     healthConnectStatus: HealthConnectStatus,
     healthConnectPermissions: Set<String>,
+    grantedHealthPermissions: Set<String>,
+    healthReadPermissions: Set<String>,
+    healthWritePermissions: Set<String>,
     isSyncingHealthConnect: Boolean,
+    pendingBackupPreview: BackupImportPreview?,
+    backupError: String?,
     onBack: () -> Unit,
     onSaveProfile: (UserProfileEntity) -> Unit,
+    onToggleGoalEnabled: (Boolean) -> Unit,
     onToggleAdaptive: (Boolean) -> Unit,
     onHealthConnectPermissionResult: (Set<String>) -> Unit,
+    onRefreshHealthConnect: () -> Unit,
     onDisableHealthConnect: () -> Unit,
     onSyncHealthConnect: () -> Unit,
     onUseHealthConnectActive: () -> Unit,
@@ -147,8 +164,13 @@ internal fun ProfileSubmenuHost(
     onExportJson: (Uri) -> Unit,
     onExportCsv: (Uri) -> Unit,
     onImportJson: (Uri) -> Unit,
+    onConfirmBackupImport: (BackupImportMode) -> Unit,
+    onDismissBackupPreview: () -> Unit,
+    onClearBackupError: () -> Unit,
+    onDeleteAllLocalData: () -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
     onSelectModel: (AiProvider, String) -> Unit,
+    onSaveCustomBaseUrl: (String) -> Unit,
     onRefreshModels: (AiProvider) -> Unit,
     onTestKey: (AiProvider) -> Unit,
     onOpenKeySheet: (AiProvider) -> Unit,
@@ -221,6 +243,7 @@ internal fun ProfileSubmenuHost(
                         adaptiveInsight = adaptiveInsight,
                         isImperial = appPreferences.units == UnitSystem.IMPERIAL,
                         onSaveProfile = onSaveProfile,
+                        onToggleGoalEnabled = onToggleGoalEnabled,
                         onToggleAdaptive = onToggleAdaptive
                     )
 
@@ -251,6 +274,7 @@ internal fun ProfileSubmenuHost(
                         isRefreshingModels = isRefreshingModels,
                         onSelectProvider = onSelectProvider,
                         onSelectModel = onSelectModel,
+                        onSaveCustomBaseUrl = onSaveCustomBaseUrl,
                         onRefreshModels = onRefreshModels,
                         onTestKey = onTestKey,
                         onOpenKeySheet = onOpenKeySheet,
@@ -262,8 +286,12 @@ internal fun ProfileSubmenuHost(
                         appPreferences = appPreferences,
                         healthConnectStatus = healthConnectStatus,
                         healthConnectPermissions = healthConnectPermissions,
+                        grantedHealthPermissions = grantedHealthPermissions,
+                        healthReadPermissions = healthReadPermissions,
+                        healthWritePermissions = healthWritePermissions,
                         isSyncingHealthConnect = isSyncingHealthConnect,
                         onHealthConnectPermissionResult = onHealthConnectPermissionResult,
+                        onRefreshHealthConnect = onRefreshHealthConnect,
                         onDisableHealthConnect = onDisableHealthConnect,
                         onSyncHealthConnect = onSyncHealthConnect,
                         onUseHealthConnectActive = onUseHealthConnectActive,
@@ -271,9 +299,15 @@ internal fun ProfileSubmenuHost(
                     )
 
                     ProfileSubmenu.BACKUP -> BackupSubmenu(
+                        pendingBackupPreview = pendingBackupPreview,
+                        backupError = backupError,
                         onExportJson = onExportJson,
                         onExportCsv = onExportCsv,
-                        onImportJson = onImportJson
+                        onImportJson = onImportJson,
+                        onConfirmBackupImport = onConfirmBackupImport,
+                        onDismissBackupPreview = onDismissBackupPreview,
+                        onClearBackupError = onClearBackupError,
+                        onDeleteAllLocalData = onDeleteAllLocalData
                     )
 
                     ProfileSubmenu.PRIVACY_PROMISE -> PrivacyAndPromiseSubmenu(
@@ -291,6 +325,7 @@ private fun BodyGoalsSubmenu(
     adaptiveInsight: AdaptiveInsight,
     isImperial: Boolean,
     onSaveProfile: (UserProfileEntity) -> Unit,
+    onToggleGoalEnabled: (Boolean) -> Unit,
     onToggleAdaptive: (Boolean) -> Unit
 ) {
     val glass = LocalGlassTokens.current
@@ -357,6 +392,16 @@ private fun BodyGoalsSubmenu(
         contentPadding = PaddingValues(16.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            ToggleRow(
+                title = tr(R.string.goal_enabled_title),
+                subtitle = tr(R.string.goal_enabled_desc),
+                checked = profile.goalEnabled,
+                testTag = "toggle_goal_enabled",
+                onCheckedChange = onToggleGoalEnabled
+            )
+
+            HorizontalDivider(color = glass.divider)
+
             Text(
                 text = "${tr(R.string.bmr_label)} ${fmt.formatInt(previewTargets.bmrKcal)} kcal · ${tr(R.string.burn_label)} ${fmt.formatInt(previewTargets.baseConsumptionKcal)} kcal",
                 style = MaterialTheme.typography.labelMedium,
@@ -482,6 +527,12 @@ private fun BodyGoalsSubmenu(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (adaptiveInsight.isActive) glass.mint else glass.textSecondary
                     )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tr(R.string.adaptive_data_explanation),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.textTertiary
+                    )
                 }
                 Switch(
                     checked = profile.adaptiveEnabled,
@@ -489,6 +540,7 @@ private fun BodyGoalsSubmenu(
                         HapticEngine.toggle(view, it)
                         onToggleAdaptive(it)
                     },
+                    modifier = Modifier.testTag("toggle_adaptive_goal"),
                     colors = SwitchDefaults.colors(checkedThumbColor = glass.onAccent, checkedTrackColor = glass.mint)
                 )
             }
@@ -496,7 +548,7 @@ private fun BodyGoalsSubmenu(
             Button(
                 onClick = {
                     HapticEngine.confirm(view)
-                    onSaveProfile(draftProfile)
+                    onSaveProfile(draftProfile.copy(goalEnabled = true))
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -862,6 +914,7 @@ private fun AiKeysSubmenu(
     isRefreshingModels: Boolean,
     onSelectProvider: (AiProvider) -> Unit,
     onSelectModel: (AiProvider, String) -> Unit,
+    onSaveCustomBaseUrl: (String) -> Unit,
     onRefreshModels: (AiProvider) -> Unit,
     onTestKey: (AiProvider) -> Unit,
     onOpenKeySheet: (AiProvider) -> Unit,
@@ -874,6 +927,19 @@ private fun AiKeysSubmenu(
     val selectedModelId = aiSettings.currentModelId()
     val activeMasked = vaultSummary.maskedFor(activeProvider)
     val hasActiveKey = vaultSummary.hasKey(activeProvider)
+    val canQueryProvider = hasActiveKey || !activeProvider.requiresApiKey
+
+    var customUrlInput by remember(aiSettings.customBaseUrl) { mutableStateOf(aiSettings.customBaseUrl) }
+    var customModelInput by remember(activeProvider, selectedModelId) { mutableStateOf(selectedModelId) }
+    var modelFilter by remember(activeProvider) { mutableStateOf("") }
+
+    val filteredModels = remember(models, modelFilter) {
+        val q = modelFilter.trim().lowercase()
+        if (q.isBlank()) models
+        else models.filter {
+            it.id.lowercase().contains(q) || it.displayName.lowercase().contains(q)
+        }
+    }
 
     LiquidGlassCard(
         modifier = Modifier
@@ -886,39 +952,104 @@ private fun AiKeysSubmenu(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(tr(R.string.ai_setup_subtitle), style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
 
-            Text(tr(R.string.ai_step_1), style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AiProvider.entries.forEach { provider ->
-                    val selected = provider == activeProvider
-                    val saved = vaultSummary.hasKey(provider)
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .springClickable(RoundedCornerShape(16.dp)) { onSelectProvider(provider) }
-                            .background(if (selected) glass.proteinContainer else glass.subtleFill)
-                            .border(
-                                width = if (selected) 1.dp else 0.75.dp,
-                                color = if (selected) glass.protein.copy(alpha = 0.5f) else glass.border,
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            .testTag("select_provider_${provider.name.lowercase()}")
-                            .padding(12.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(tr(R.string.ai_step_1), style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
+                Text(tr(R.string.ai_providers_count_hint), style = MaterialTheme.typography.labelSmall, color = glass.textTertiary)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AiProvider.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = provider.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (selected) glass.protein else glass.textPrimary,
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (saved) tr(R.string.hc_connected) else tr(R.string.ai_no_key_saved),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (saved) glass.mint else glass.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        pair.forEach { provider ->
+                            val selected = provider == activeProvider
+                            val saved = vaultSummary.hasKey(provider)
+                            val statusText = when {
+                                saved -> tr(R.string.hc_connected)
+                                !provider.requiresApiKey -> tr(R.string.ai_provider_optional_key)
+                                else -> tr(R.string.ai_no_key_saved)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 68.dp)
+                                    .springClickable(RoundedCornerShape(16.dp)) { onSelectProvider(provider) }
+                                    .background(if (selected) glass.proteinContainer else glass.subtleFill)
+                                    .border(
+                                        width = if (selected) 1.1.dp else 0.75.dp,
+                                        color = if (selected) glass.protein.copy(alpha = 0.55f) else glass.border,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .testTag("select_provider_${provider.name.lowercase()}")
+                                    .padding(horizontal = 11.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = provider.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (selected) glass.protein else glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = provider.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = glass.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (saved || !provider.requiresApiKey) glass.mint else glass.textTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
+                }
+            }
+
+            if (activeProvider == AiProvider.CUSTOM) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = customUrlInput,
+                        onValueChange = { customUrlInput = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_ai_base_url_input"),
+                        label = { Text(tr(R.string.ai_custom_base_url_label)) },
+                        placeholder = { Text(tr(R.string.ai_custom_base_url_hint), color = glass.textTertiary) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = glass.protein,
+                            unfocusedBorderColor = glass.border
+                        )
+                    )
+                    Button(
+                        onClick = { onSaveCustomBaseUrl(customUrlInput.trim()) },
+                        enabled = customUrlInput.trim().startsWith("http://") || customUrlInput.trim().startsWith("https://"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("save_custom_ai_base_url"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = glass.protein, contentColor = glass.onAccent)
+                    ) {
+                        Text(tr(R.string.save), style = MaterialTheme.typography.labelLarge)
+                    }
+                    Text(
+                        text = tr(R.string.ai_key_optional_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.textSecondary
+                    )
                 }
             }
 
@@ -926,7 +1057,7 @@ private fun AiKeysSubmenu(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 46.dp)
+                    .heightIn(min = 48.dp)
                     .springClickable(RoundedCornerShape(14.dp)) {
                         runCatching {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeProvider.keyCreateUrl)))
@@ -959,13 +1090,17 @@ private fun AiKeysSubmenu(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(tr(R.string.api_vault_title), style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
                     Text(
-                        text = if (activeMasked != null) tr(R.string.ai_key_saved_masked, activeMasked.takeLast(4)) else tr(R.string.ai_no_key_saved),
+                        text = when {
+                            activeMasked != null -> tr(R.string.ai_key_saved_masked, activeMasked.takeLast(4))
+                            !activeProvider.requiresApiKey -> tr(R.string.ai_provider_optional_key)
+                            else -> tr(R.string.ai_no_key_saved)
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (activeMasked != null) glass.mint else glass.textTertiary
+                        color = if (activeMasked != null || !activeProvider.requiresApiKey) glass.mint else glass.textTertiary
                     )
                 }
                 if (hasActiveKey) {
-                    IconButton(onClick = { onDeleteKey(activeProvider) }, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = { onDeleteKey(activeProvider) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = tr(R.string.ai_delete_key), tint = glass.warning, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -993,10 +1128,10 @@ private fun AiKeysSubmenu(
                         .weight(1f)
                         .height(48.dp)
                         .springClickable(RoundedCornerShape(14.dp)) {
-                            if (hasActiveKey && keyTestState !is KeyTestState.Testing) onTestKey(activeProvider)
+                            if (canQueryProvider && keyTestState !is KeyTestState.Testing) onTestKey(activeProvider)
                         }
-                        .background(if (hasActiveKey) glass.proteinContainer else glass.subtleFill)
-                        .border(0.75.dp, if (hasActiveKey) glass.protein.copy(alpha = 0.35f) else glass.border, RoundedCornerShape(14.dp))
+                        .background(if (canQueryProvider) glass.proteinContainer else glass.subtleFill)
+                        .border(0.75.dp, if (canQueryProvider) glass.protein.copy(alpha = 0.35f) else glass.border, RoundedCornerShape(14.dp))
                         .testTag("test_api_key_button"),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -1009,11 +1144,17 @@ private fun AiKeysSubmenu(
                         Icon(
                             Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = if (hasActiveKey) glass.protein else glass.textTertiary,
+                            tint = if (canQueryProvider) glass.protein else glass.textTertiary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(tr(R.string.ai_test_key), style = MaterialTheme.typography.labelMedium, color = if (hasActiveKey) glass.protein else glass.textTertiary)
+                        Text(
+                            text = if (activeProvider.requiresApiKey) tr(R.string.ai_test_key) else tr(R.string.ai_test_connection),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (canQueryProvider) glass.protein else glass.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -1065,25 +1206,83 @@ private fun AiKeysSubmenu(
                 }
                 IconButton(
                     onClick = { onRefreshModels(activeProvider) },
-                    enabled = !isRefreshingModels && hasActiveKey,
-                    modifier = Modifier.size(44.dp).testTag("refresh_models_button")
+                    enabled = !isRefreshingModels && canQueryProvider,
+                    modifier = Modifier.size(48.dp).testTag("refresh_models_button")
                 ) {
                     if (isRefreshingModels) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = glass.protein)
                     } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.ai_refresh_models), tint = if (hasActiveKey) glass.protein else glass.textTertiary)
+                        Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.ai_refresh_models), tint = if (canQueryProvider) glass.protein else glass.textTertiary)
                     }
                 }
             }
 
-            if (models.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = customModelInput,
+                    onValueChange = { customModelInput = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("custom_model_id_input"),
+                    label = { Text(tr(R.string.ai_custom_model_label)) },
+                    placeholder = { Text(tr(R.string.ai_custom_model_placeholder), color = glass.textTertiary) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = glass.mint,
+                        unfocusedBorderColor = glass.border
+                    )
+                )
+                Box(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .springClickable(RoundedCornerShape(14.dp)) {
+                            val trimmed = customModelInput.trim()
+                            if (trimmed.isNotBlank()) onSelectModel(activeProvider, trimmed)
+                        }
+                        .background(glass.mintContainer)
+                        .border(0.75.dp, glass.mint.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .testTag("apply_model_id_button")
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(tr(R.string.ai_apply_model), style = MaterialTheme.typography.labelMedium, color = glass.mint)
+                }
+            }
+
+            if (models.size > 10) {
+                OutlinedTextField(
+                    value = modelFilter,
+                    onValueChange = { modelFilter = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("filter_models_input"),
+                    placeholder = { Text(tr(R.string.ai_model_filter_placeholder), color = glass.textTertiary) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = glass.protein,
+                        unfocusedBorderColor = glass.border
+                    )
+                )
+            }
+
+            if (filteredModels.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    models.take(8).forEach { model ->
+                    filteredModels.take(16).forEach { model ->
                         val isSel = model.id == selectedModelId
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .springClickable(RoundedCornerShape(14.dp)) { onSelectModel(activeProvider, model.id) }
+                                .heightIn(min = 48.dp)
+                                .springClickable(RoundedCornerShape(14.dp)) {
+                                    customModelInput = model.id
+                                    onSelectModel(activeProvider, model.id)
+                                }
                                 .background(if (isSel) glass.mintContainer else glass.subtleFill)
                                 .border(0.75.dp, if (isSel) glass.mint.copy(alpha = 0.45f) else glass.border, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1116,8 +1315,12 @@ private fun HealthAndRemindersSubmenu(
     appPreferences: AppPreferencesState,
     healthConnectStatus: HealthConnectStatus,
     healthConnectPermissions: Set<String>,
+    grantedHealthPermissions: Set<String>,
+    healthReadPermissions: Set<String>,
+    healthWritePermissions: Set<String>,
     isSyncingHealthConnect: Boolean,
     onHealthConnectPermissionResult: (Set<String>) -> Unit,
+    onRefreshHealthConnect: () -> Unit,
     onDisableHealthConnect: () -> Unit,
     onSyncHealthConnect: () -> Unit,
     onUseHealthConnectActive: () -> Unit,
@@ -1127,13 +1330,29 @@ private fun HealthAndRemindersSubmenu(
     val fmt = LocalAppFormatting.current
     val context = LocalContext.current
 
-    val healthPermissionLauncher = rememberLauncherForActivityResult(
-        contract = PermissionController.createRequestPermissionResultContract()
-    ) { granted -> onHealthConnectPermissionResult(granted) }
+    LaunchedEffect(Unit) {
+        onRefreshHealthConnect()
+    }
+
+    val launchHealthPermissions: () -> Unit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        rememberHealthConnectPermissionTrigger(
+            permissions = healthConnectPermissions,
+            onResult = onHealthConnectPermissionResult
+        )
+    } else {
+        {}
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted -> if (granted) onToggleReminders(true) }
+
+    val grantedReadCount = healthReadPermissions.count { it in grantedHealthPermissions }
+    val grantedWriteCount = healthWritePermissions.count { it in grantedHealthPermissions }
+    val permissionsRevoked = appPreferences.healthConnectEnabled &&
+        healthConnectStatus == HealthConnectStatus.AVAILABLE &&
+        healthConnectPermissions.isNotEmpty() &&
+        !grantedHealthPermissions.containsAll(healthConnectPermissions)
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         LiquidGlassCard(
@@ -1153,14 +1372,14 @@ private fun HealthAndRemindersSubmenu(
                                 HealthConnectStatus.NOT_SUPPORTED -> tr(R.string.hc_unavailable)
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (appPreferences.healthConnectEnabled) glass.mint else glass.textSecondary
+                            color = if (appPreferences.healthConnectEnabled && !permissionsRevoked) glass.mint else glass.textSecondary
                         )
                     }
                     Switch(
                         checked = appPreferences.healthConnectEnabled,
-                        enabled = healthConnectStatus == HealthConnectStatus.AVAILABLE,
+                        enabled = healthConnectStatus == HealthConnectStatus.AVAILABLE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O,
                         onCheckedChange = { wantEnable ->
-                            if (wantEnable) healthPermissionLauncher.launch(healthConnectPermissions)
+                            if (wantEnable) launchHealthPermissions()
                             else onDisableHealthConnect()
                         },
                         modifier = Modifier.testTag("health_connect_switch"),
@@ -1173,6 +1392,72 @@ private fun HealthAndRemindersSubmenu(
                     style = MaterialTheme.typography.bodySmall,
                     color = glass.textSecondary
                 )
+
+                if (healthConnectStatus == HealthConnectStatus.AVAILABLE && (healthReadPermissions.isNotEmpty() || healthWritePermissions.isNotEmpty())) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(glass.subtleFill)
+                                .border(0.75.dp, glass.border, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = tr(R.string.hc_read_scope_fmt, grantedReadCount, healthReadPermissions.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (grantedReadCount == healthReadPermissions.size && healthReadPermissions.isNotEmpty()) glass.mint else glass.textSecondary
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(glass.subtleFill)
+                                .border(0.75.dp, glass.border, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = tr(R.string.hc_write_scope_fmt, grantedWriteCount, healthWritePermissions.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (grantedWriteCount == healthWritePermissions.size && healthWritePermissions.isNotEmpty()) glass.mint else glass.textSecondary
+                            )
+                        }
+                    }
+                }
+
+                if (permissionsRevoked) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(glass.warningContainer)
+                            .border(0.75.dp, glass.warning.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = glass.warning, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(R.string.hc_permission_revoked), style = MaterialTheme.typography.bodySmall, color = glass.warning)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .springClickable(RoundedCornerShape(12.dp), onClick = launchHealthPermissions)
+                                .background(glass.surfaceElevated)
+                                .border(0.75.dp, glass.warning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .testTag("hc_reconnect_button")
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(tr(R.string.hc_reconnect), style = MaterialTheme.typography.labelMedium, color = glass.warning)
+                        }
+                    }
+                }
 
                 if (appPreferences.healthConnectEnabled && healthConnectStatus == HealthConnectStatus.AVAILABLE) {
                     val syncStatusText = if (appPreferences.lastHealthConnectSyncAt > 0L) {
@@ -1208,7 +1493,7 @@ private fun HealthAndRemindersSubmenu(
                             )
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .springClickable(RoundedCornerShape(12.dp), onClick = onUseHealthConnectActive)
                                     .background(glass.surfaceElevated)
                                     .border(0.75.dp, glass.carbs.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
@@ -1268,11 +1553,20 @@ private fun HealthAndRemindersSubmenu(
 
 @Composable
 private fun BackupSubmenu(
+    pendingBackupPreview: BackupImportPreview?,
+    backupError: String?,
     onExportJson: (Uri) -> Unit,
     onExportCsv: (Uri) -> Unit,
-    onImportJson: (Uri) -> Unit
+    onImportJson: (Uri) -> Unit,
+    onConfirmBackupImport: (BackupImportMode) -> Unit,
+    onDismissBackupPreview: () -> Unit,
+    onClearBackupError: () -> Unit,
+    onDeleteAllLocalData: () -> Unit
 ) {
     val glass = LocalGlassTokens.current
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var selectedImportMode by remember(pendingBackupPreview) { mutableStateOf(BackupImportMode.MERGE) }
+
     val exportJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri -> if (uri != null) onExportJson(uri) }
@@ -1285,41 +1579,190 @@ private fun BackupSubmenu(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) onImportJson(uri) }
 
-    LiquidGlassCard(
-        modifier = Modifier.fillMaxWidth().testTag("profile_backup_card"),
-        cornerRadius = 24.dp,
-        elevated = true,
-        contentPadding = PaddingValues(16.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr(R.string.backup_desc), style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BackupActionPill(
-                    icon = Icons.Rounded.Upload,
-                    label = tr(R.string.export_json),
-                    accent = glass.mint,
-                    container = glass.mintContainer,
-                    onClick = { exportJsonLauncher.launch("openfuel-backup.json") },
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!backupError.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(glass.warningContainer)
+                    .border(0.75.dp, glass.warning.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = glass.warning, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = tr(R.string.backup_corrupt_error),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.warning,
                     modifier = Modifier.weight(1f)
                 )
+                TextButton(onClick = onClearBackupError) {
+                    Text(tr(R.string.close), color = glass.warning)
+                }
+            }
+        }
+
+        LiquidGlassCard(
+            modifier = Modifier.fillMaxWidth().testTag("profile_backup_card"),
+            cornerRadius = 24.dp,
+            elevated = true,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr(R.string.backup_json_section), style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                Text(tr(R.string.backup_json_desc), style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BackupActionPill(
+                        icon = Icons.Rounded.Upload,
+                        label = tr(R.string.export_json),
+                        accent = glass.mint,
+                        container = glass.mintContainer,
+                        onClick = { exportJsonLauncher.launch("openfuel-backup.json") },
+                        modifier = Modifier.weight(1f).testTag("export_json_button")
+                    )
+                    BackupActionPill(
+                        icon = Icons.Rounded.Download,
+                        label = tr(R.string.import_json),
+                        accent = glass.textPrimary,
+                        container = glass.subtleFill,
+                        onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                        modifier = Modifier.weight(1f).testTag("import_json_button")
+                    )
+                }
+            }
+        }
+
+        LiquidGlassCard(
+            modifier = Modifier.fillMaxWidth().testTag("profile_csv_card"),
+            cornerRadius = 24.dp,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr(R.string.backup_csv_section), style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                Text(tr(R.string.backup_csv_desc), style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
                 BackupActionPill(
                     icon = Icons.Rounded.Upload,
                     label = tr(R.string.export_csv),
                     accent = glass.protein,
                     container = glass.proteinContainer,
                     onClick = { exportCsvLauncher.launch("openfuel-diary.csv") },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth().testTag("export_csv_button")
                 )
             }
-            BackupActionPill(
-                icon = Icons.Rounded.Download,
-                label = tr(R.string.import_json),
-                accent = glass.textPrimary,
-                container = glass.subtleFill,
-                onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
-                modifier = Modifier.fillMaxWidth()
-            )
         }
+
+        LiquidGlassCard(
+            modifier = Modifier.fillMaxWidth().testTag("profile_delete_local_card"),
+            cornerRadius = 24.dp,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr(R.string.delete_local_data_title), style = MaterialTheme.typography.titleMedium, color = glass.warning)
+                Text(tr(R.string.delete_local_data_desc), style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+                BackupActionPill(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = tr(R.string.delete_local_data_action),
+                    accent = glass.warning,
+                    container = glass.warningContainer,
+                    onClick = { showDeleteConfirm = true },
+                    modifier = Modifier.fillMaxWidth().testTag("delete_local_data_button")
+                )
+            }
+        }
+    }
+
+    if (pendingBackupPreview != null) {
+        AlertDialog(
+            onDismissRequest = onDismissBackupPreview,
+            title = { Text(tr(R.string.backup_preview_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = tr(
+                            R.string.backup_preview_summary_fmt,
+                            pendingBackupPreview.totalEntries,
+                            pendingBackupPreview.newEntries,
+                            pendingBackupPreview.duplicateEntries,
+                            pendingBackupPreview.totalRecipes,
+                            pendingBackupPreview.totalPersonalProducts,
+                            pendingBackupPreview.totalWeights
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .springClickable(RoundedCornerShape(12.dp)) { selectedImportMode = BackupImportMode.MERGE }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selectedImportMode == BackupImportMode.MERGE,
+                            onClick = { selectedImportMode = BackupImportMode.MERGE }
+                        )
+                        Column {
+                            Text(tr(R.string.backup_mode_merge), style = MaterialTheme.typography.labelLarge)
+                            Text(tr(R.string.backup_mode_merge_desc), style = MaterialTheme.typography.labelSmall, color = glass.textSecondary)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .springClickable(RoundedCornerShape(12.dp)) { selectedImportMode = BackupImportMode.REPLACE }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selectedImportMode == BackupImportMode.REPLACE,
+                            onClick = { selectedImportMode = BackupImportMode.REPLACE }
+                        )
+                        Column {
+                            Text(tr(R.string.backup_mode_replace), style = MaterialTheme.typography.labelLarge, color = glass.warning)
+                            Text(tr(R.string.backup_mode_replace_desc), style = MaterialTheme.typography.labelSmall, color = glass.textSecondary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { onConfirmBackupImport(selectedImportMode) },
+                    modifier = Modifier.testTag("confirm_backup_import_button")
+                ) {
+                    Text(tr(R.string.backup_import_confirm), color = glass.mint)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissBackupPreview) {
+                    Text(tr(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(tr(R.string.delete_local_data_title)) },
+            text = { Text(tr(R.string.delete_local_data_confirm_body), style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteAllLocalData()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_local_data_button")
+                ) {
+                    Text(tr(R.string.delete_local_data_action), color = glass.warning)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(tr(R.string.cancel))
+                }
+            }
+        )
     }
 }
 
@@ -1346,6 +1789,7 @@ private fun PrivacyAndPromiseSubmenu(localProductCount: Int) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(tr(R.string.privacy_title), style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                 Text(tr(R.string.privacy_body), style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+                Text(tr(R.string.privacy_barcode_note), style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
                 Text(tr(R.string.local_db_count_fmt, localProductCount), style = MaterialTheme.typography.labelSmall, color = glass.mint)
             }
         }
@@ -1444,5 +1888,22 @@ private fun ChoicePill(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+@Composable
+private fun rememberHealthConnectPermissionTrigger(
+    permissions: Set<String>,
+    onResult: (Set<String>) -> Unit
+): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract(),
+        onResult = onResult
+    )
+    return {
+        if (permissions.isNotEmpty()) {
+            launcher.launch(permissions)
+        }
     }
 }

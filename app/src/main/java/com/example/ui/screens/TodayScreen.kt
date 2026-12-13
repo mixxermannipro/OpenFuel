@@ -2,7 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import com.example.ui.components.LocalReducedMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -116,6 +120,8 @@ fun TodayScreen(
     onOpenMacroCoach: () -> Unit,
     onToggleFasting: () -> Unit,
     onAddWater: (Int) -> Unit,
+    onOpenQuickAdd: () -> Unit = {},
+    onOpenGoalsSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
@@ -239,13 +245,62 @@ fun TodayScreen(
             }
         }
 
-        // Hero Calorie Ring + Macro Bar + 3 Colored Macro Tiles
+        // Hero Calorie Ring (when goal enabled) or Calm Logged Summary (when no goal set)
         item(key = "hero_ring") {
-            CalorieHeroCard(state = state)
+            if (state.goalEnabled) {
+                CalorieHeroCard(state = state)
+            } else {
+                LoggedSummaryCard(
+                    state = state,
+                    onOpenGoalsSettings = onOpenGoalsSettings
+                )
+            }
         }
 
-        // Breakdown Bar: Verbrauch | Defizit/Aufbau › | Aktiv › | Essensziel (customizable)
-        if (appPreferences.showBreakdownBar) {
+        // Empty day calm prompt ("Noch nichts eingetragen")
+        if (state.isDayEmpty) {
+            item(key = "empty_day_card") {
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("today_empty_state_card"),
+                    cornerRadius = 22.dp,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = tr(R.string.today_empty_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = glass.textPrimary
+                        )
+                        Text(
+                            text = tr(R.string.today_empty_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.textSecondary
+                        )
+                        Button(
+                            onClick = onOpenQuickAdd,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("today_empty_cta"),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = glass.mint,
+                                contentColor = glass.onAccent
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(R.string.today_empty_cta), style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Breakdown Bar: Verbrauch | Defizit/Aufbau › | Aktiv › | Essensziel (only when goal is enabled)
+        if (state.goalEnabled && appPreferences.showBreakdownBar) {
             item(key = "breakdown_bar") {
                 BreakdownStrip(
                     targets = state.targets,
@@ -258,7 +313,7 @@ fun TodayScreen(
         }
 
         // Compact Day Utilities: Copy Full Day + Rest Day + single "Was kann ich noch essen?" (customizable)
-        val showMacroCoachCard = appPreferences.showMacroCoach && state.remainingKcal >= 150
+        val showMacroCoachCard = state.goalEnabled && appPreferences.showMacroCoach && state.remainingKcal >= 150
         if (appPreferences.showQuickActions || showMacroCoachCard) {
             item(key = "day_utilities") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -427,15 +482,152 @@ fun TodayScreen(
 }
 
 @Composable
+private fun LoggedSummaryCard(
+    state: TodayUiState,
+    onOpenGoalsSettings: () -> Unit
+) {
+    val glass = LocalGlassTokens.current
+    val fmt = LocalAppFormatting.current
+    val hasEntries = state.entries.isNotEmpty()
+    val proteinText = when {
+        !hasEntries -> "0 g"
+        state.eatenKnownProtein == null -> "–"
+        else -> "${state.eatenKnownProtein.roundToInt()} g"
+    }
+    val carbsText = when {
+        !hasEntries -> "0 g"
+        state.eatenKnownCarbs == null -> "–"
+        else -> "${state.eatenKnownCarbs.roundToInt()} g"
+    }
+    val fatText = when {
+        !hasEntries -> "0 g"
+        state.eatenKnownFat == null -> "–"
+        else -> "${state.eatenKnownFat.roundToInt()} g"
+    }
+
+    LiquidGlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("today_logged_summary_card"),
+        cornerRadius = 26.dp,
+        elevated = true,
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr(R.string.today_logged_summary_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        AnimatedIntText(
+                            value = state.eatenKcal,
+                            style = MaterialTheme.typography.displayLarge,
+                            color = glass.textPrimary,
+                            format = { fmt.formatInt(it) }
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "kcal",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = glass.textSecondary,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .springClickable(RoundedCornerShape(14.dp), onClick = onOpenGoalsSettings)
+                        .background(glass.subtleFill)
+                        .border(0.75.dp, glass.border, RoundedCornerShape(14.dp))
+                        .testTag("today_set_goal_optional")
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tr(R.string.today_set_goal_optional),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.mint,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            MacroSegmentedBar(
+                proteinG = state.eatenKnownProtein ?: 0.0,
+                carbsG = state.eatenKnownCarbs ?: 0.0,
+                fatG = state.eatenKnownFat ?: 0.0,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CalmMacroTile(tr(R.string.macro_protein), proteinText, glass.protein, glass.proteinContainer, Modifier.weight(1f))
+                CalmMacroTile(tr(R.string.macro_carbs), carbsText, glass.carbs, glass.carbsContainer, Modifier.weight(1f))
+                CalmMacroTile(tr(R.string.macro_fat), fatText, glass.fat, glass.fatContainer, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalmMacroTile(
+    label: String,
+    valueText: String,
+    accent: Color,
+    container: Color,
+    modifier: Modifier = Modifier
+) {
+    val glass = LocalGlassTokens.current
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(container)
+            .border(0.75.dp, accent.copy(alpha = 0.28f), shape)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = valueText,
+            style = MaterialTheme.typography.titleLarge,
+            color = glass.textPrimary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun CalorieHeroCard(state: TodayUiState) {
     val glass = LocalGlassTokens.current
     val fmt = LocalAppFormatting.current
+    val reducedMotion = LocalReducedMotion.current
     val targetKcal = state.targets.targetKcal.coerceAtLeast(1)
     val isOver = state.remainingKcal < 0
     val rawProgress = (state.eatenKcal.toFloat() / targetKcal.toFloat()).coerceIn(0f, 1f)
     val animatedSweep by animateFloatAsState(
         targetValue = rawProgress * 360f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
         label = "ringSweep"
     )
     val ringColor = if (isOver) glass.warning else glass.mint
@@ -557,6 +749,7 @@ fun MacroSegmentedBar(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
+    val reducedMotion = LocalReducedMotion.current
     val pKcal = (proteinG * 4.0).coerceAtLeast(0.0)
     val cKcal = (carbsG * 4.0).coerceAtLeast(0.0)
     val fKcal = (fatG * 9.0).coerceAtLeast(0.0)
@@ -564,17 +757,17 @@ fun MacroSegmentedBar(
 
     val pRatio by animateFloatAsState(
         targetValue = if (sum > 0.0) (pKcal / sum).toFloat() else 0.34f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
         label = "pRatio"
     )
     val cRatio by animateFloatAsState(
         targetValue = if (sum > 0.0) (cKcal / sum).toFloat() else 0.33f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
         label = "cRatio"
     )
     val fRatio by animateFloatAsState(
         targetValue = if (sum > 0.0) (fKcal / sum).toFloat() else 0.33f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
         label = "fRatio"
     )
 
@@ -1070,7 +1263,7 @@ private fun MealGlassCard(
 
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .springClickable(CircleShape, onClick = onAdd)
                         .background(glass.mintContainer)
                         .border(0.75.dp, glass.mint.copy(alpha = 0.35f), CircleShape)
@@ -1093,6 +1286,14 @@ private fun MealGlassCard(
                 entries.forEachIndexed { idx, entry ->
                     val source = FoodSource.fromKey(entry.source)
                     val isTrustedSource = source == FoodSource.LABEL || source == FoodSource.LOCAL_DB
+                    val portionText = if (entry.unitSymbol.equals("g", ignoreCase = true)) {
+                        fmt.formatPortion(entry.portionGrams)
+                    } else {
+                        "${formatEditableDouble(entry.portionGrams)} ${entry.unitSymbol}"
+                    }
+                    val pLabel = if (entry.proteinUnknown) "–" else "${entry.protein.roundToInt()}g"
+                    val cLabel = if (entry.carbsUnknown) "–" else "${entry.carbs.roundToInt()}g"
+                    val fLabel = if (entry.fatUnknown) "–" else "${entry.fat.roundToInt()}g"
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1131,7 +1332,7 @@ private fun MealGlassCard(
                                 }
                             }
                             Text(
-                                text = "${fmt.formatPortion(entry.portionGrams)} · $pShort ${entry.protein.roundToInt()}g · $cShort ${entry.carbs.roundToInt()}g · $fShort ${entry.fat.roundToInt()}g",
+                                text = "$portionText · $pShort $pLabel · $cShort $cLabel · $fShort $fLabel",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = glass.textSecondary,
                                 maxLines = 1,
@@ -1150,7 +1351,7 @@ private fun MealGlassCard(
                                 HapticEngine.reject(deleteView)
                                 onDeleteEntry(entry)
                             },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,

@@ -16,17 +16,25 @@ data class FoodEntryEntity(
     val brand: String = "",
     val barcode: String? = null,
     val portionGrams: Double,
+    val unitSymbol: String = "g", // "g" or "ml" — strictly separated
     val calories: Double,
     val protein: Double,
     val carbs: Double,
     val fat: Double,
+    val proteinUnknown: Boolean = false,
+    val carbsUnknown: Boolean = false,
+    val fatUnknown: Boolean = false,
     val fiber: Double? = null,
     val sugar: Double? = null,
     val salt: Double? = null,
     val microsJson: String? = null,
     val source: String = "MANUAL",
     val createdAt: Long = System.currentTimeMillis()
-)
+) {
+    val knownProtein: Double? get() = if (proteinUnknown) null else protein
+    val knownCarbs: Double? get() = if (carbsUnknown) null else carbs
+    val knownFat: Double? get() = if (fatUnknown) null else fat
+}
 
 @Entity(tableName = "daily_activity")
 data class DailyActivityEntity(
@@ -56,7 +64,8 @@ data class UserProfileEntity(
     val activityFactor: Double = 1.25, // Alltag ohne Aktivkalorien von der Sportuhr
     val calorieDelta: Int = -500, // -1000 .. +800 kcal
     val onboardingCompleted: Boolean = false,
-    val adaptiveEnabled: Boolean = true
+    val goalEnabled: Boolean = false, // Opt-in: nothing prefilled as a goal on first start
+    val adaptiveEnabled: Boolean = false // Opt-in: adaptive adjustment only when user enables it
 ) {
     fun resolvedAge(): Int = calculateAgeFromIso(birthDate) ?: age.coerceIn(14, 100)
 
@@ -98,14 +107,20 @@ data class FavoriteFoodEntity(
     val brand: String = "",
     val barcode: String? = null,
     val defaultGrams: Double = 100.0,
+    val unitSymbol: String = "g",
+    val gramsPerPiece: Double? = null,
     val kcalPer100g: Double,
     val proteinPer100g: Double,
     val carbsPer100g: Double,
     val fatPer100g: Double,
+    val proteinUnknown: Boolean = false,
+    val carbsUnknown: Boolean = false,
+    val fatUnknown: Boolean = false,
     val fiberPer100g: Double? = null,
     val sugarPer100g: Double? = null,
     val saltPer100g: Double? = null,
     val microsJson: String? = null,
+    val source: String = "LOCAL_DB",
     val isFavorite: Boolean = false,
     val lastUsedAt: Long = System.currentTimeMillis()
 )
@@ -152,3 +167,28 @@ data class AiCorrectionEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "personal_products",
+    indices = [Index(value = ["barcode"], unique = true)]
+)
+data class PersonalProductEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val barcode: String? = null,
+    val name: String,
+    val brand: String = "",
+    val nutritionBasis: String = "PER_100G", // PER_100G, PER_100ML, PER_SERVING
+    val servingSizeAmount: Double = 100.0,
+    val servingUnit: String = "g", // g or ml
+    val preferredEnergyUnit: String = "KCAL", // KCAL or KJ
+    val preferredSaltUnit: String = "G", // G or MG
+    val kcalPer100: Double,
+    val proteinPer100: Double? = null,
+    val carbsPer100: Double? = null,
+    val fatPer100: Double? = null,
+    val fiberPer100: Double? = null,
+    val sugarPer100: Double? = null,
+    val saltPer100: Double? = null,
+    val microsJson: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)

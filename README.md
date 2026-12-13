@@ -6,15 +6,30 @@
 Kein Abo. Kein Account. Keine Werbung. Deine Daten bleiben auf deinem Gerät.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-brightgreen.svg)](#installation)
+[![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B%20(minSdk%2024)-brightgreen.svg)](#installation)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF.svg)](#technik)
 [![Privacy](https://img.shields.io/badge/Privacy-Local%20First-blue.svg)](PRIVACY.md)
 
-[**Landingpage**](https://mixxermannipro.github.io/OpenFuel/) · [Funktionen](#funktionen) · [Installation](#installation) · [Datenschutz](#datenschutz) · [Mitmachen](CONTRIBUTING.md)
+[**Landingpage**](https://mixxermannipro.github.io/OpenFuel/) · [Screenshots](#screenshots) · [Funktionen](#funktionen) · [Installation](#installation) · [Datenschutz](#datenschutz) · [Mitmachen](CONTRIBUTING.md)
 
 </div>
 
 ---
+
+## Screenshots
+
+OpenFuel bietet zwei eigenständige, jederzeit in den Einstellungen umschaltbare Design-Systeme — **Liquid Glass** und **Material 3 Expressive** — jeweils mit Dark Mode, Light Mode und frei wählbaren Akzentfarben.
+
+<div align="center">
+
+| Liquid Glass | Material 3 Expressive |
+| :---: | :---: |
+| <img src="docs/screenshots/today-liquid-glass.png" alt="OpenFuel Heute-Ansicht im Liquid-Glass-Design (Dark Mode)" width="280" /> | <img src="docs/screenshots/today-material3-expressive.png" alt="OpenFuel Heute-Ansicht im Material-3-Expressive-Design (Dark Mode)" width="280" /> |
+| *Heute (Dark Mode) – Liquid Glass* | *Heute (Dark Mode) – Material 3 Expressive* |
+| <img src="docs/screenshots/history-liquid-glass.png" alt="OpenFuel Verlauf-Ansicht im Liquid-Glass-Design (Light Mode)" width="280" /> | <img src="docs/screenshots/history-material3-expressive.png" alt="OpenFuel Verlauf-Ansicht im Material-3-Expressive-Design (Light Mode)" width="280" /> |
+| *Verlauf & Statistik (Light Mode) – Liquid Glass* | *Verlauf & Statistik (Light Mode) – Material 3 Expressive* |
+
+</div>
 
 ## Warum OpenFuel?
 
@@ -23,7 +38,7 @@ Die großen Kalorientracker haben ein Geschäftsmodell: Grundfunktionen wie der 
 OpenFuel macht das Gegenteil:
 
 - **Alles Grundlegende ist gratis. Für immer.** Barcode-Scanner, Makros in Gramm, Mikronährstoffe, Rezepte, Export, Health Connect und KI-Schätzung ohne Paywall, ohne Testphase, ohne Kreditkarte.
-- **Deine eigenen API-Keys.** Die KI-Schätzung läuft über deinen kostenlosen Google-AI-Studio- oder Groq-Key. Kein Mittelsmann, keine Kosten, kein Abo.
+- **Deine eigenen API-Keys (12 Anbieter).** Die optionale KI-Schätzung läuft über deinen eigenen Key – wählbar aus **Google AI Studio (Gemini), OpenRouter, OpenAI, Anthropic (Claude), Groq, Mistral AI, Together AI, Fireworks AI, DeepSeek, xAI (Grok), Cerebras** oder einer **eigenen OpenAI-kompatiblen API** (z. B. Ollama / LiteLLM / Self-Hosted). Kein Mittelsmann, kein Abo.
 - **Local First.** Kein Account, keine Cloud, kein Tracking, keine Analytics. Alle Daten liegen nur auf deinem Handy.
 - **Für den deutschen Markt gebaut.** Eigene geprüfte Produktdatenbank mit echten Produkten aus Edeka, Netto, Norma, Lidl, Aldi Süd und vom Bäcker, dazu Open Food Facts. Die KI kennt bayerische Standardportionen: Breze 85 g, Weißwurst 60 g, Leberkäs-Semmel 180 g.
 - **Ehrlich statt magisch.** Jede Zahl zeigt ihre Quelle: Etikett, eigene Datenbank, Open Food Facts oder KI-Schätzung. Korrekturen werden gespeichert und wiederverwendet.
@@ -31,23 +46,23 @@ OpenFuel macht das Gegenteil:
 ## Funktionen
 
 ### Eintragen in unter 10 Sekunden
-- Foto, Text, Sprache, Barcode/Suche oder manuell, über den Plus-Button im Dock
-- Favoriten und Zuletzt ganz oben, Gestern kopieren je Mahlzeit oder ganzer Tag
-- Eigene Rezepte und Mahlzeit-Vorlagen mit einem Tipp eintragen
-- Nährwert-Etikett fotografieren, die KI liest die Werte direkt ab
+- Direkteinstieg auf **„Heute“** ohne Pflicht-Onboarding, ohne Account, ohne Key und ohne vorausgefülltes Ziel
+- Plus-Schnellmenü zeigt **Zuletzt & Favoriten** ganz oben (1-Tipp ohne KI), daneben Suche, Barcode, Foto, Text/Sprache und Manuell
+- Einheitlicher Prüfschritt mit klarer Basis (**Pro 100 g/ml** vs. **Für meine Portion**), Dezimalkomma, getrennten Einheiten (`g`/`ml`/`Stück`) und ehrlichen fehlenden Werten (`–` statt `0`)
+- Eigene Rezepte mit Pro-Portion-Vorschau und persönliche Barcode-Produkte über Etikett-Scan oder manuelle Anlage
 
 ### KI-Schätzung mit eigenem Key (BYOK)
-- Anbieter wählbar: Google AI Studio (Gemini) oder Groq, nur Free-Tier-Modelle
-- Geführte Einrichtung in unter einer Minute, Key-Test-Button, klare Fehlermeldungen
+- **12 Anbieter integriert:** Google Gemini, OpenRouter (inkl. `:free`- & Vision-Modelle), OpenAI, Anthropic Claude, Groq, Mistral AI, Together AI, Fireworks AI, DeepSeek, xAI Grok, Cerebras sowie **Custom OpenAI-kompatibel** (Ollama, LM Studio, LiteLLM)
+- Geführte Einrichtung, Key-Test-Button, transparente Daten-Hinweise vor jeder Anfrage und klare Fehlermeldungen mit erhaltenem Entwurf
 - Ergebnis immer prüfbar: Zutaten einzeln, Portionen editierbar, verstecktes Öl und Saucen als Annahme markiert
 - Kalorien, Makros, Ballaststoffe, Zucker, Salz und 20 Mikronährstoffe
-- „Was kann ich noch essen?" schlägt vor, was zu deinen übrigen Makros passt
+- „Was kann ich noch essen?" schlägt optional vor, was zu deinen übrigen Makros passt
 
-### Ziele ohne Schuldgefühle
-- Bedarf nach Mifflin-St Jeor, Onboarding in unter einer Minute
-- Adaptives Tagesziel: Die App lernt deinen echten Verbrauch aus Gewichtstrend und Zufuhr
+### Optionale Ziele ohne Schuldgefühle
+- Kalorienziel komplett optional (standardmäßig aus) – jederzeit nach Mifflin-St Jeor aktivierbar oder ausblendbar
+- Adaptives Tagesziel als explizites Opt-in: lernt deinen echten Verbrauch aus Gewichtstrend und Zufuhr
 - Defizit/Aufbau per Regler von -1.000 bis +800 kcal, hart gedeckelt auf 3.500 kcal pro Tag
-- Wochen-Rückblick statt Tagesverurteilung, Serie mit Ruhetagen, keine roten Warnzahlen
+- Transparenter 7-/30-Tage-Durchschnitt (fehlende Tage zählen nicht als 0), keine roten Warnzahlen, keine Schuld-Texte
 
 ### Verlauf und Gesundheit
 - 7/30-Tage-Verlauf, Gewichts-Log mit Trendkurve
@@ -56,14 +71,20 @@ OpenFuel macht das Gegenteil:
 - Widgets für übrige Kalorien, Protein-Fortschritt und Schnell-Eintrag
 
 ### Design
-- Dezentes Liquid Glass, butterweiche Spring-Animationen, Wisch-Navigation im Dock
+- Zwei umschaltbare Design-Systeme: **Liquid Glass** und **Material 3 Expressive** mit wählbaren Akzentfarben
+- Butterweiche Spring-Animationen, haptisches Feedback, Wisch-Navigation im Dock und bis zu 120 Hz
 - Dark Mode, Light Mode und Systemmodus
 - Mehrsprachig: Deutsch, Englisch, Spanisch, Französisch, Italienisch, Türkisch
 - Metrische und imperiale Einheiten, große Schrift und TalkBack unterstützt
 
 ## Installation
 
-OpenFuel ist aktuell in Entwicklung. So baust du die App selbst:
+OpenFuel befindet sich in aktiver Entwicklung. Bitte unterscheide klar zwischen **CI-Testdownloads** und einem **späteren öffentlichen Release**:
+
+- **Öffentliches Release (signiert):** Noch nicht veröffentlicht. Sobald der Besitzer das erste signierte Release freigibt, erscheint es regulär unter *GitHub Releases* (mit geprüfter Signatur, Versionsdaten und optionaler Play-Store-AAB).
+- **CI-Testdownload (Debug-APK für Entwickler & Tester):** Unter *Actions → Android CI* entsteht bei Code-Änderungen ein zeitlich begrenztes Debug-Artefakt (`openfuel-debug-apk`) mit Wegwerf-Debug-Signatur. Es dient ausschließlich zum Testen und ist nicht update-kompatibel mit einem späteren signierten Release.
+
+### Selbst bauen
 
 ```bash
 git clone https://github.com/mixxermannipro/OpenFuel.git
@@ -71,19 +92,22 @@ cd OpenFuel
 ./gradlew assembleDebug
 ```
 
-Die APK liegt danach unter `app/build/outputs/apk/debug/`. Alternativ das Projekt in Android Studio öffnen und auf einem Gerät oder Emulator starten.
+Die Debug-APK liegt danach unter `app/build/outputs/apk/debug/`. Alternativ das Projekt in Android Studio öffnen und auf einem Gerät oder Emulator starten.
 
-**Voraussetzungen:** Android Studio, JDK 17, Android 8.0 (API 26) oder neuer.
+**Voraussetzungen & Android-Mindestversion:**
+- Gradle konfiguriert **`minSdk 24` (Android 7.0)**. Die API-24-Kompatibilität (inkl. sicherer Abschaltung von Health Connect auf Android 7.0/7.1) wird per Robolectric-Tests auf SDK 24 und im Emulator-Smoke-Workflow (API 24 & API 35) geprüft.
+- Optionale **Health-Connect-Synchronisation** erfordert Android 8.0 (API 26) oder neuer; auf Android 7.x bleiben alle Kernfunktionen (manuelles Eintragen, Suche, Barcode, Verlauf, Backup) uneingeschränkt nutzbar.
+- Zum Bauen: Android Studio und JDK 17.
 
 ## KI-Key einrichten (optional)
 
-Ohne Key funktionieren Barcode, Suche, manuelles Eintragen, Rezepte und Verlauf vollständig. Für die KI-Schätzung brauchst du einen kostenlosen Key:
+Ohne Key funktionieren Barcode, Suche, manuelles Eintragen, Rezepte und Verlauf vollständig. Für die KI-Schätzung kannst du einen eigenen Key (oder einen lokalen Server wie Ollama) nutzen:
 
-1. In der App: Profil → KI-Schätzung → Anbieter wählen
-2. Über den Direktlink einen kostenlosen Key erstellen ([Google AI Studio](https://aistudio.google.com/apikey) oder [Groq](https://console.groq.com/keys))
-3. Key einfügen, testen, fertig
+1. In der App: Profil → KI-Schätzung → Anbieter wählen (z. B. Google AI Studio, OpenRouter, OpenAI, Claude, Groq, Mistral, Together, Fireworks, DeepSeek, xAI, Cerebras oder Custom)
+2. Über den Direktlink einen Key erstellen (z. B. [Google AI Studio](https://aistudio.google.com/apikey), [OpenRouter](https://openrouter.ai/keys) oder [Groq](https://console.groq.com/keys)) – oder bei **Custom** direkt deine lokale Endpunkt-URL eintragen
+3. Key einfügen, Verbindung testen, fertig
 
-Der Key wird AES-256-verschlüsselt im Android Keystore gespeichert und nie wieder angezeigt, nur die letzten 4 Zeichen.
+Der Key wird AES-256-verschlüsselt im Android Keystore gespeichert, niemals im Backup exportiert und nie wieder im Klartext angezeigt (nur die letzten 4 Zeichen).
 
 ## Datenschutz
 

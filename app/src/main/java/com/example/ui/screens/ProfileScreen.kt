@@ -58,8 +58,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import androidx.compose.animation.core.snap
+import androidx.compose.runtime.LaunchedEffect
 import com.example.data.local.AiSettingsState
 import com.example.data.local.AppPreferencesState
+import com.example.data.local.BackupImportMode
+import com.example.data.local.BackupImportPreview
 import com.example.data.local.UserProfileEntity
 import com.example.data.local.VaultKeySummary
 import com.example.data.model.AiProvider
@@ -67,6 +71,7 @@ import com.example.data.model.KeyTestState
 import com.example.domain.AdaptiveInsight
 import com.example.health.HealthConnectStatus
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.springClickable
 import com.example.ui.i18n.AppAccentColor
 import com.example.ui.i18n.AppDesignStyle
@@ -100,11 +105,20 @@ fun ProfileScreen(
     isRefreshingModels: Boolean,
     healthConnectStatus: HealthConnectStatus,
     healthConnectPermissions: Set<String>,
+    grantedHealthPermissions: Set<String>,
+    healthReadPermissions: Set<String>,
+    healthWritePermissions: Set<String>,
     isSyncingHealthConnect: Boolean,
+    pendingBackupPreview: BackupImportPreview?,
+    backupError: String?,
+    initialSubmenu: ProfileSubmenu? = null,
+    onConsumedInitialSubmenu: () -> Unit = {},
     listState: LazyListState,
     onSaveProfile: (UserProfileEntity) -> Unit,
+    onToggleGoalEnabled: (Boolean) -> Unit,
     onToggleAdaptive: (Boolean) -> Unit,
     onHealthConnectPermissionResult: (Set<String>) -> Unit,
+    onRefreshHealthConnect: () -> Unit,
     onDisableHealthConnect: () -> Unit,
     onSyncHealthConnect: () -> Unit,
     onUseHealthConnectActive: () -> Unit,
@@ -124,15 +138,28 @@ fun ProfileScreen(
     onExportJson: (Uri) -> Unit,
     onExportCsv: (Uri) -> Unit,
     onImportJson: (Uri) -> Unit,
+    onConfirmBackupImport: (BackupImportMode) -> Unit,
+    onDismissBackupPreview: () -> Unit,
+    onClearBackupError: () -> Unit,
+    onDeleteAllLocalData: () -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
     onSelectModel: (AiProvider, String) -> Unit,
+    onSaveCustomBaseUrl: (String) -> Unit,
     onRefreshModels: (AiProvider) -> Unit,
     onTestKey: (AiProvider) -> Unit,
     onOpenKeySheet: (AiProvider) -> Unit,
     onDeleteKey: (AiProvider) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeSubmenu by remember { mutableStateOf<ProfileSubmenu?>(null) }
+    val reducedMotion = LocalReducedMotion.current
+    var activeSubmenu by remember { mutableStateOf<ProfileSubmenu?>(initialSubmenu) }
+
+    LaunchedEffect(initialSubmenu) {
+        if (initialSubmenu != null) {
+            activeSubmenu = initialSubmenu
+            onConsumedInitialSubmenu()
+        }
+    }
 
     BackHandler(enabled = activeSubmenu != null) {
         activeSubmenu = null
@@ -142,16 +169,20 @@ fun ProfileScreen(
         targetState = activeSubmenu,
         modifier = modifier.fillMaxSize(),
         transitionSpec = {
-            val forward = targetState != null
-            val dir = if (forward) 1 else -1
-            (slideInHorizontally(
-                initialOffsetX = { (it * 0.22f * dir).toInt() },
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)
-            ) + fadeIn(spring(stiffness = 440f))) togetherWith
-                (slideOutHorizontally(
-                    targetOffsetX = { (-it * 0.16f * dir).toInt() },
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f)
-                ) + fadeOut(spring(stiffness = 460f)))
+            if (reducedMotion) {
+                fadeIn(snap()) togetherWith fadeOut(snap())
+            } else {
+                val forward = targetState != null
+                val dir = if (forward) 1 else -1
+                (slideInHorizontally(
+                    initialOffsetX = { (it * 0.22f * dir).toInt() },
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)
+                ) + fadeIn(spring(stiffness = 440f))) togetherWith
+                    (slideOutHorizontally(
+                        targetOffsetX = { (-it * 0.16f * dir).toInt() },
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f)
+                    ) + fadeOut(spring(stiffness = 460f)))
+            }
         },
         label = "profileSubmenuTransition"
     ) { submenu ->
@@ -178,11 +209,18 @@ fun ProfileScreen(
                 isRefreshingModels = isRefreshingModels,
                 healthConnectStatus = healthConnectStatus,
                 healthConnectPermissions = healthConnectPermissions,
+                grantedHealthPermissions = grantedHealthPermissions,
+                healthReadPermissions = healthReadPermissions,
+                healthWritePermissions = healthWritePermissions,
                 isSyncingHealthConnect = isSyncingHealthConnect,
+                pendingBackupPreview = pendingBackupPreview,
+                backupError = backupError,
                 onBack = { activeSubmenu = null },
                 onSaveProfile = onSaveProfile,
+                onToggleGoalEnabled = onToggleGoalEnabled,
                 onToggleAdaptive = onToggleAdaptive,
                 onHealthConnectPermissionResult = onHealthConnectPermissionResult,
+                onRefreshHealthConnect = onRefreshHealthConnect,
                 onDisableHealthConnect = onDisableHealthConnect,
                 onSyncHealthConnect = onSyncHealthConnect,
                 onUseHealthConnectActive = onUseHealthConnectActive,
@@ -202,8 +240,13 @@ fun ProfileScreen(
                 onExportJson = onExportJson,
                 onExportCsv = onExportCsv,
                 onImportJson = onImportJson,
+                onConfirmBackupImport = onConfirmBackupImport,
+                onDismissBackupPreview = onDismissBackupPreview,
+                onClearBackupError = onClearBackupError,
+                onDeleteAllLocalData = onDeleteAllLocalData,
                 onSelectProvider = onSelectProvider,
                 onSelectModel = onSelectModel,
+                onSaveCustomBaseUrl = onSaveCustomBaseUrl,
                 onRefreshModels = onRefreshModels,
                 onTestKey = onTestKey,
                 onOpenKeySheet = onOpenKeySheet,
@@ -241,10 +284,10 @@ private fun ProfileMinimalHub(
         appPreferences.waterEnabled
     ).count { it }
 
-    val aiStatusText = if (vaultSummary.hasKey(aiSettings.selectedProvider)) {
-        "${aiSettings.selectedProvider.displayName} · ${tr(R.string.hc_connected)}"
-    } else {
-        tr(R.string.ai_no_key_saved)
+    val aiStatusText = when {
+        vaultSummary.hasKey(aiSettings.selectedProvider) -> "${aiSettings.selectedProvider.displayName} · ${tr(R.string.hc_connected)}"
+        !aiSettings.selectedProvider.requiresApiKey -> "${aiSettings.selectedProvider.displayName} · ${tr(R.string.ai_provider_optional_key)}"
+        else -> "${aiSettings.selectedProvider.displayName} · ${tr(R.string.ai_no_key_saved)}"
     }
 
     val healthSubtitle = when {
@@ -330,9 +373,13 @@ private fun ProfileMinimalHub(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${tr(R.string.breakdown_target)}: ${fmt.formatInt(todayState.targets.targetKcal)} ${tr(R.string.kcal_per_day)}",
+                                text = if (todayState.goalEnabled) {
+                                    "${tr(R.string.breakdown_target)}: ${fmt.formatInt(todayState.targets.targetKcal)} ${tr(R.string.kcal_per_day)}"
+                                } else {
+                                    tr(R.string.goal_not_set)
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = glass.mint
+                                color = if (todayState.goalEnabled) glass.mint else glass.textSecondary
                             )
                         }
                         Icon(

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +34,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.example.data.repository.NutritionRepository
+import com.example.domain.PortionCalculator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -458,26 +462,61 @@ private fun InfoRow(label: String, value: String, highlight: Boolean = false) {
 @Composable
 fun EditFoodEntrySheet(
     entry: FoodEntryEntity?,
-    onSave: (FoodEntryEntity) -> Unit,
+    isSaving: Boolean = false,
+    onSave: (FoodEntryEntity, updateTemplate: Boolean, onSaved: () -> Unit) -> Unit,
     onDelete: (FoodEntryEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     val glass = LocalGlassTokens.current
+    val fmt = LocalAppFormatting.current
     var name by remember(entry) { mutableStateOf(entry?.name.orEmpty()) }
     var meal by remember(entry) { mutableStateOf(MealType.fromKey(entry?.mealType.orEmpty())) }
-    var grams by remember(entry) { mutableStateOf(entry?.portionGrams?.roundToInt()?.toString().orEmpty()) }
-    var kcal by remember(entry) { mutableStateOf(entry?.calories?.roundToInt()?.toString().orEmpty()) }
-    var protein by remember(entry) { mutableStateOf(entry?.protein?.roundToInt()?.toString().orEmpty()) }
-    var carbs by remember(entry) { mutableStateOf(entry?.carbs?.roundToInt()?.toString().orEmpty()) }
-    var fat by remember(entry) { mutableStateOf(entry?.fat?.roundToInt()?.toString().orEmpty()) }
+    var date by remember(entry) { mutableStateOf(entry?.date ?: NutritionRepository.todayIso()) }
+    var grams by remember(entry) { mutableStateOf(entry?.let { formatEditableDouble(it.portionGrams) }.orEmpty()) }
+    var kcal by remember(entry) { mutableStateOf(entry?.let { formatEditableDouble(it.calories) }.orEmpty()) }
+    var protein by remember(entry) {
+        mutableStateOf(if (entry == null || entry.proteinUnknown) "" else formatEditableDouble(entry.protein))
+    }
+    var carbs by remember(entry) {
+        mutableStateOf(if (entry == null || entry.carbsUnknown) "" else formatEditableDouble(entry.carbs))
+    }
+    var fat by remember(entry) {
+        mutableStateOf(if (entry == null || entry.fatUnknown) "" else formatEditableDouble(entry.fat))
+    }
+    // Default OFF: edits apply only to this meal unless user explicitly updates saved template
+    var updateTemplate by remember(entry) { mutableStateOf(false) }
+    var showDiscardDialog by remember(entry) { mutableStateOf(false) }
+
+    val initialGrams = remember(entry) { entry?.let { formatEditableDouble(it.portionGrams) }.orEmpty() }
+    val initialKcal = remember(entry) { entry?.let { formatEditableDouble(it.calories) }.orEmpty() }
+    val initialProtein = remember(entry) { if (entry == null || entry.proteinUnknown) "" else formatEditableDouble(entry.protein) }
+    val initialCarbs = remember(entry) { if (entry == null || entry.carbsUnknown) "" else formatEditableDouble(entry.carbs) }
+    val initialFat = remember(entry) { if (entry == null || entry.fatUnknown) "" else formatEditableDouble(entry.fat) }
+
+    val isDirty = entry != null && (
+        name != entry.name ||
+            meal != MealType.fromKey(entry.mealType) ||
+            date != entry.date ||
+            grams != initialGrams ||
+            kcal != initialKcal ||
+            protein != initialProtein ||
+            carbs != initialCarbs ||
+            fat != initialFat
+        )
+
+    val attemptDismiss: () -> Unit = {
+        if (isDirty && !isSaving) showDiscardDialog = true
+        else if (!isSaving) onDismiss()
+    }
 
     val sourceBadge = entry?.let { tr(FoodSource.fromKey(it.source).labelRes) }
+    val unitSuffix = entry?.unitSymbol?.takeIf { it.isNotBlank() } ?: "g"
 
     LiquidGlassSheet(
         visible = entry != null,
         title = tr(R.string.edit_entry_title),
         subtitle = listOfNotNull(entry?.brand?.takeIf { it.isNotBlank() }, sourceBadge).joinToString(" · ").ifBlank { null },
-        onDismiss = onDismiss
+        onDismiss = attemptDismiss
     ) {
         if (entry != null) {
             Column(
@@ -487,6 +526,34 @@ fun EditFoodEntrySheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 MealSelectorRow(selectedMeal = meal, onSelect = { meal = it })
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(glass.subtleFill)
+                        .border(0.75.dp, glass.border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${tr(R.string.review_date_label)}: ${fmt.formatDisplayDate(date)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textPrimary
+                    )
+                    val todayIso = NutritionRepository.todayIso()
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = { date = NutritionRepository.offsetDate(date, -1) }) { Text("−1d") }
+                        if (date != todayIso) {
+                            TextButton(onClick = { date = todayIso }) { Text(tr(R.string.today)) }
+                        }
+                        TextButton(
+                            onClick = { if (date < todayIso) date = NutritionRepository.offsetDate(date, 1) },
+                            enabled = date < todayIso
+                        ) { Text("+1d") }
+                    }
+                }
 
                 OutlinedTextField(
                     value = name,
@@ -505,20 +572,20 @@ fun EditFoodEntrySheet(
                     OutlinedTextField(
                         value = grams,
                         onValueChange = { txt ->
-                            val clean = txt.filter { it.isDigit() || it == '.' || it == ',' }.take(5)
+                            val clean = txt.filter { it.isDigit() || it == '.' || it == ',' }.take(7)
                             grams = clean
-                            val newG = clean.replace(",", ".").toDoubleOrNull()
+                            val newG = PortionCalculator.parseDecimal(clean)
                             if (newG != null && newG > 0.0 && entry.portionGrams > 0.0) {
                                 val ratio = newG / entry.portionGrams
-                                kcal = (entry.calories * ratio).roundToInt().toString()
-                                protein = (entry.protein * ratio).roundToInt().toString()
-                                carbs = (entry.carbs * ratio).roundToInt().toString()
-                                fat = (entry.fat * ratio).roundToInt().toString()
+                                kcal = formatEditableDouble(entry.calories * ratio)
+                                if (!entry.proteinUnknown) protein = formatEditableDouble(entry.protein * ratio)
+                                if (!entry.carbsUnknown) carbs = formatEditableDouble(entry.carbs * ratio)
+                                if (!entry.fatUnknown) fat = formatEditableDouble(entry.fat * ratio)
                             }
                         },
                         modifier = Modifier.weight(1f),
                         label = { Text(tr(R.string.edit_entry_grams)) },
-                        suffix = { Text("g", color = glass.textTertiary) },
+                        suffix = { Text(unitSuffix, color = glass.textTertiary) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         shape = RoundedCornerShape(14.dp),
@@ -529,12 +596,12 @@ fun EditFoodEntrySheet(
                     )
                     OutlinedTextField(
                         value = kcal,
-                        onValueChange = { kcal = it.filter { ch -> ch.isDigit() }.take(5) },
+                        onValueChange = { kcal = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(7) },
                         modifier = Modifier.weight(1f),
                         label = { Text(tr(R.string.manual_calories_label)) },
                         suffix = { Text("kcal", color = glass.textTertiary) },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = glass.mint,
@@ -544,7 +611,7 @@ fun EditFoodEntrySheet(
                 }
 
                 Text(
-                    text = tr(R.string.edit_entry_scale_hint),
+                    text = "${tr(R.string.edit_entry_scale_hint)} · ${tr(R.string.review_unknown_hint)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = glass.textTertiary
                 )
@@ -555,11 +622,39 @@ fun EditFoodEntrySheet(
                     EditMacroBox(tr(R.string.macro_fat), fat, { fat = it }, Modifier.weight(1f))
                 }
 
-                Text(
-                    text = tr(R.string.edit_entry_correction_note),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = glass.mint
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(glass.subtleFill)
+                        .border(0.75.dp, glass.border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = tr(R.string.template_update_toggle_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = glass.textPrimary
+                        )
+                        Text(
+                            text = tr(R.string.template_update_toggle_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.textSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = updateTemplate,
+                        onCheckedChange = { updateTemplate = it },
+                        modifier = Modifier.testTag("edit_entry_update_template_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = glass.onAccent,
+                            checkedTrackColor = glass.mint
+                        )
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -569,8 +664,10 @@ fun EditFoodEntrySheet(
                         modifier = Modifier
                             .height(48.dp)
                             .springClickable(RoundedCornerShape(16.dp)) {
-                                onDelete(entry)
-                                onDismiss()
+                                if (!isSaving) {
+                                    onDelete(entry)
+                                    onDismiss()
+                                }
                             }
                             .background(glass.warningContainer)
                             .padding(horizontal = 16.dp),
@@ -581,18 +678,25 @@ fun EditFoodEntrySheet(
 
                     Button(
                         onClick = {
+                            val parsedP = PortionCalculator.parseDecimal(protein)
+                            val parsedC = PortionCalculator.parseDecimal(carbs)
+                            val parsedF = PortionCalculator.parseDecimal(fat)
                             val updated = entry.copy(
+                                date = date,
                                 name = name.trim().ifBlank { entry.name },
                                 mealType = meal.name,
-                                portionGrams = grams.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(1.0) ?: entry.portionGrams,
-                                calories = kcal.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0) ?: entry.calories,
-                                protein = protein.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0) ?: entry.protein,
-                                carbs = carbs.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0) ?: entry.carbs,
-                                fat = fat.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0) ?: entry.fat
+                                portionGrams = PortionCalculator.parseDecimal(grams)?.coerceAtLeast(0.1) ?: entry.portionGrams,
+                                calories = PortionCalculator.parseDecimal(kcal)?.coerceAtLeast(0.0) ?: entry.calories,
+                                protein = parsedP?.coerceAtLeast(0.0) ?: 0.0,
+                                carbs = parsedC?.coerceAtLeast(0.0) ?: 0.0,
+                                fat = parsedF?.coerceAtLeast(0.0) ?: 0.0,
+                                proteinUnknown = protein.isBlank() || parsedP == null,
+                                carbsUnknown = carbs.isBlank() || parsedC == null,
+                                fatUnknown = fat.isBlank() || parsedF == null
                             )
-                            onSave(updated)
-                            onDismiss()
+                            onSave(updated, updateTemplate) { onDismiss() }
                         },
+                        enabled = !isSaving,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -603,11 +707,44 @@ fun EditFoodEntrySheet(
                             contentColor = glass.onAccent
                         )
                     ) {
-                        Text(tr(R.string.save), style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            if (isSaving) tr(R.string.review_saving) else tr(R.string.save),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text(tr(R.string.review_discard_title)) },
+            text = { Text(tr(R.string.review_discard_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDiscardDialog = false
+                    onDismiss()
+                }) {
+                    Text(tr(R.string.review_discard_confirm), color = glass.warning)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text(tr(R.string.review_continue_editing))
+                }
+            }
+        )
+    }
+}
+
+internal fun formatEditableDouble(value: Double): String {
+    val rounded = (value * 10.0).roundToInt() / 10.0
+    return if (rounded == rounded.toLong().toDouble()) {
+        rounded.toLong().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.1f", rounded)
     }
 }
 
@@ -1048,7 +1185,15 @@ fun ApiKeyVaultSheet(
         }
     ) {
         if (provider != null) {
+            val minLen = if (provider.requiresApiKey) 8 else 4
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!provider.requiresApiKey) {
+                    Text(
+                        text = tr(R.string.ai_key_optional_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
+                }
                 OutlinedTextField(
                     value = keyInput,
                     onValueChange = { keyInput = it },
@@ -1058,7 +1203,7 @@ fun ApiKeyVaultSheet(
                     label = { Text(tr(R.string.ai_paste_key_label)) },
                     placeholder = {
                         Text(
-                            if (provider == AiProvider.GOOGLE) "AIza…" else "gsk_…",
+                            provider.keyPlaceholder,
                             color = glass.textTertiary
                         )
                     },
@@ -1081,7 +1226,7 @@ fun ApiKeyVaultSheet(
                         onSaveKey(provider, trimmed)
                         onDismiss()
                     },
-                    enabled = keyInput.trim().length >= 8,
+                    enabled = keyInput.trim().length >= minLen,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)

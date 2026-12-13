@@ -15,15 +15,14 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 data class VaultKeySummary(
-    val googleMasked: String?,
-    val groqMasked: String?
+    val maskedKeys: Map<AiProvider, String> = emptyMap()
 ) {
-    fun maskedFor(provider: AiProvider): String? = when (provider) {
-        AiProvider.GOOGLE -> googleMasked
-        AiProvider.GROQ -> groqMasked
-    }
+    val googleMasked: String? get() = maskedKeys[AiProvider.GOOGLE]
+    val groqMasked: String? get() = maskedKeys[AiProvider.GROQ]
 
-    fun hasKey(provider: AiProvider): Boolean = maskedFor(provider) != null
+    fun maskedFor(provider: AiProvider): String? = maskedKeys[provider]
+
+    fun hasKey(provider: AiProvider): Boolean = maskedKeys.containsKey(provider)
 }
 
 /**
@@ -38,7 +37,8 @@ class SecureApiKeyVault(context: Context) {
 
     fun saveKey(provider: AiProvider, rawKey: String): Boolean {
         val cleaned = rawKey.trim()
-        if (cleaned.length < 8) return false
+        val minLen = if (provider.requiresApiKey) 8 else 4
+        if (cleaned.length < minLen) return false
 
         val secretKey = getOrCreateSecretKey()
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -85,10 +85,17 @@ class SecureApiKeyVault(context: Context) {
         }.getOrNull()
     }
 
-    private fun readSummary(): VaultKeySummary = VaultKeySummary(
-        googleMasked = prefs.getString("google_last4", null)?.let { "••••••••$it" },
-        groqMasked = prefs.getString("groq_last4", null)?.let { "••••••••$it" }
-    )
+    private fun readSummary(): VaultKeySummary {
+        val map = buildMap {
+            AiProvider.entries.forEach { provider ->
+                val last4 = prefs.getString("${provider.name.lowercase()}_last4", null)
+                if (!last4.isNullOrBlank()) {
+                    put(provider, "••••••••$last4")
+                }
+            }
+        }
+        return VaultKeySummary(maskedKeys = map)
+    }
 
     private fun getOrCreateSecretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

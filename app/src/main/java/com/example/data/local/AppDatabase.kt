@@ -17,9 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecipeEntity::class,
         RestDayEntity::class,
         DailyWaterEntity::class,
-        AiCorrectionEntity::class
+        AiCorrectionEntity::class,
+        PersonalProductEntity::class
     ],
-    version = 4,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -32,6 +33,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun restDayDao(): RestDayDao
     abstract fun dailyWaterDao(): DailyWaterDao
     abstract fun aiCorrectionDao(): AiCorrectionDao
+    abstract fun personalProductDao(): PersonalProductDao
 
     companion object {
         @Volatile
@@ -109,6 +111,60 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS personal_products (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        barcode TEXT,
+                        name TEXT NOT NULL,
+                        brand TEXT NOT NULL,
+                        nutritionBasis TEXT NOT NULL,
+                        servingSizeAmount REAL NOT NULL,
+                        servingUnit TEXT NOT NULL,
+                        preferredEnergyUnit TEXT NOT NULL,
+                        preferredSaltUnit TEXT NOT NULL,
+                        kcalPer100 REAL NOT NULL,
+                        proteinPer100 REAL,
+                        carbsPer100 REAL,
+                        fatPer100 REAL,
+                        fiberPer100 REAL,
+                        sugarPer100 REAL,
+                        saltPer100 REAL,
+                        microsJson TEXT,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_personal_products_barcode ON personal_products (barcode)"
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE favorite_foods ADD COLUMN source TEXT NOT NULL DEFAULT 'LOCAL_DB'")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE food_entries ADD COLUMN unitSymbol TEXT NOT NULL DEFAULT 'g'")
+                db.execSQL("ALTER TABLE food_entries ADD COLUMN proteinUnknown INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE food_entries ADD COLUMN carbsUnknown INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE food_entries ADD COLUMN fatUnknown INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE favorite_foods ADD COLUMN unitSymbol TEXT NOT NULL DEFAULT 'g'")
+                db.execSQL("ALTER TABLE favorite_foods ADD COLUMN gramsPerPiece REAL")
+                db.execSQL("ALTER TABLE favorite_foods ADD COLUMN proteinUnknown INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE favorite_foods ADD COLUMN carbsUnknown INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE favorite_foods ADD COLUMN fatUnknown INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE user_profile ADD COLUMN goalEnabled INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -116,7 +172,14 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "klarkal_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

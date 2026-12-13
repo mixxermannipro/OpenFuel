@@ -11,10 +11,16 @@ import com.example.data.model.AiErrorKind
 import com.example.data.model.AiEstimatedItem
 import com.example.data.model.AiEstimationResult
 import com.example.data.model.AiModelInfo
+import com.example.data.model.AiProtocol
 import com.example.data.model.AiProvider
 import com.example.data.model.AiServiceException
 import com.example.data.model.MealSuggestion
 import com.example.data.model.MicroNutrients
+import com.example.domain.EnergyUnit
+import com.example.domain.LabelNutritionDraft
+import com.example.domain.LabelNutritionNormalizer
+import com.example.domain.NutritionBasis
+import com.example.domain.SaltUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -41,14 +47,22 @@ class AiServiceClient(
         .build()
 ) {
 
-    suspend fun fetchFreeTierModels(provider: AiProvider, apiKey: String): Result<List<AiModelInfo>> =
+    suspend fun fetchFreeTierModels(
+        provider: AiProvider,
+        apiKey: String,
+        customBaseUrl: String = ""
+    ): Result<List<AiModelInfo>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                if (apiKey.isBlank()) throw AiServiceException(AiErrorKind.MISSING_KEY)
+                if (provider.requiresApiKey && apiKey.isBlank()) {
+                    throw AiServiceException(AiErrorKind.MISSING_KEY)
+                }
+                val baseUrl = resolveBaseUrl(provider, customBaseUrl)
                 try {
-                    when (provider) {
-                        AiProvider.GOOGLE -> fetchGoogleFreeModels(apiKey)
-                        AiProvider.GROQ -> fetchGroqFreeModels(apiKey)
+                    when (provider.protocol) {
+                        AiProtocol.GOOGLE_GEMINI -> fetchGoogleFreeModels(apiKey)
+                        AiProtocol.ANTHROPIC_MESSAGES -> fetchAnthropicModels(apiKey, baseUrl)
+                        AiProtocol.OPENAI_COMPATIBLE -> fetchOpenAiCompatibleModels(provider, apiKey, baseUrl)
                     }
                 } catch (e: AiServiceException) {
                     throw e
@@ -61,6 +75,15 @@ class AiServiceClient(
                 }
             }
         }
+
+    internal fun resolveBaseUrl(provider: AiProvider, customBaseUrl: String): String {
+        val raw = if (provider == AiProvider.CUSTOM) customBaseUrl.trim() else provider.baseUrl
+        val normalized = raw.trimEnd('/')
+        if (normalized.isBlank() || (!normalized.startsWith("https://") && !normalized.startsWith("http://"))) {
+            throw AiServiceException(AiErrorKind.NETWORK, "Invalid endpoint URL")
+        }
+        return normalized
+    }
 
     private fun fetchGoogleFreeModels(apiKey: String): List<AiModelInfo> {
         val req = Request.Builder()
@@ -123,10 +146,11 @@ class AiServiceClient(
         }
     }
 
-    private fun fetchGroqFreeModels(apiKey: String): List<AiModelInfo> {
+    private fun fetchAnthropicModels(apiKey: String, baseUrl: String): List<AiModelInfo> {
         val req = Request.Builder()
-            .url("https://api.groq.com/openai/v1/models")
-            .header("Authorization", "Bearer $apiKey")
+            .url("$baseUrl/models")
+            .header("x-api-key", apiKey)
+            .header("anthropic-version", ANTHROPIC_VERSION)
             .get()
             .build()
 
@@ -135,8 +159,56 @@ class AiServiceClient(
                 throw mapHttpError(res.code)
             }
             val body = res.body?.string().orEmpty()
-            val root = JSONObject(body)
-            val arr = root.optJSONArray("data") ?: JSONArray()
+            val root = runCatching { JSONObject(body) }.getOrNull()
+            val arr = root?.optJSONArray("data") ?: JSONArray()
+            val result = mutableListOf<AiModelInfo>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                if (id.isBlank()) continue
+                val display = obj.optString("display_name", id).ifBlank { id }
+                result.add(AiModelInfo(id = id, displayName = display, supportsVision = true))
+            }
+            if (result.isEmpty()) {
+                return listOf(
+                    AiModelInfo("claude-3-5-haiku-latest", "Claude 3.5 Haiku", true),
+                    AiModelInfo("claude-3-7-sonnet-latest", "Claude 3.7 Sonnet", true),
+                    AiModelInfo("claude-sonnet-4-20250514", "Claude Sonnet 4", true)
+                )
+            }
+            return result.sortedWith(
+                compareByDescending<AiModelInfo> { it.id.contains("haiku") }
+                    .thenByDescending { it.id.contains("sonnet") }
+                    .thenBy { it.id }
+            )
+        }
+    }
+
+    private fun fetchOpenAiCompatibleModels(
+        provider: AiProvider,
+        apiKey: String,
+        baseUrl: String
+    ): List<AiModelInfo> {
+        val reqBuilder = Request.Builder()
+            .url("$baseUrl/models")
+            .get()
+        if (apiKey.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer $apiKey")
+        }
+        if (provider == AiProvider.OPENROUTER) {
+            reqBuilder.header("HTTP-Referer", OPENROUTER_REFERER)
+            reqBuilder.header("X-Title", OPENROUTER_TITLE)
+        }
+
+        httpClient.newCall(reqBuilder.build()).execute().use { res ->
+            if (!res.isSuccessful) {
+                throw mapHttpError(res.code)
+            }
+            val body = res.body?.string().orEmpty().trim()
+            val arr: JSONArray = when {
+                body.startsWith("[") -> runCatching { JSONArray(body) }.getOrElse { JSONArray() }
+                else -> runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: JSONArray()
+            }
 
             val result = mutableListOf<AiModelInfo>()
             for (i in 0 until arr.length()) {
@@ -148,24 +220,115 @@ class AiServiceClient(
                 val lower = id.lowercase()
                 val isNonChat = lower.contains("whisper") ||
                     lower.contains("tts") ||
+                    lower.contains("embedding") ||
+                    lower.contains("embed") ||
+                    lower.contains("moderation") ||
+                    lower.contains("dall-e") ||
+                    lower.contains("sora") ||
+                    lower.contains("realtime") ||
+                    lower.contains("transcribe") ||
                     lower.contains("guard") ||
                     lower.contains("playai") ||
                     lower.contains("orpheus") ||
-                    lower.contains("prompt-guard") ||
                     lower.contains("safeguard") ||
-                    lower.contains("distil-whisper")
+                    lower.contains("rerank") ||
+                    lower.contains("flux") ||
+                    lower.contains("stable-diffusion")
                 if (isNonChat) continue
 
-                val vision = lower.contains("vision") || lower.contains("scout") || lower.contains("maverick")
-                result.add(AiModelInfo(id = id, displayName = id.substringAfterLast("/"), supportsVision = vision))
+                if (provider == AiProvider.OPENAI) {
+                    val isChatFamily = lower.startsWith("gpt-4") ||
+                        lower.startsWith("gpt-5") ||
+                        lower.startsWith("o1") ||
+                        lower.startsWith("o3") ||
+                        lower.startsWith("o4") ||
+                        lower.startsWith("chatgpt")
+                    if (!isChatFamily || lower.contains("audio") || lower.contains("search")) continue
+                }
+
+                val vision = detectVisionSupport(provider, id, obj)
+                val rawName = obj.optString("name", "").trim()
+                val displayName = when {
+                    rawName.isNotBlank() -> rawName
+                    else -> id.substringAfterLast("/")
+                }
+                result.add(AiModelInfo(id = id, displayName = displayName, supportsVision = vision))
             }
 
-            return result.sortedWith(
-                compareByDescending<AiModelInfo> { it.id.contains("llama-3.3-70b") }
-                    .thenByDescending { it.supportsVision }
-                    .thenByDescending { it.id.contains("llama-4") }
-                    .thenBy { it.id }
-            )
+            if (result.isEmpty()) {
+                return listOf(
+                    AiModelInfo(
+                        id = provider.defaultFallbackModel,
+                        displayName = provider.defaultFallbackModel,
+                        supportsVision = true
+                    )
+                )
+            }
+
+            return when (provider) {
+                AiProvider.OPENROUTER -> result.sortedWith(
+                    compareByDescending<AiModelInfo> { it.id.endsWith(":free") && it.supportsVision }
+                        .thenByDescending { it.id.contains("gemini-2.5-flash") || it.id.contains("gpt-4o-mini") || it.id.contains("claude-3.5-haiku") }
+                        .thenByDescending { it.id.endsWith(":free") }
+                        .thenByDescending { it.supportsVision }
+                        .thenBy { it.id }
+                ).take(40)
+
+                AiProvider.OPENAI -> result.sortedWith(
+                    compareByDescending<AiModelInfo> { it.id == "gpt-4o-mini" }
+                        .thenByDescending { it.id.contains("gpt-4.1-mini") }
+                        .thenByDescending { it.id.contains("gpt-4o") }
+                        .thenByDescending { it.supportsVision }
+                        .thenBy { it.id }
+                )
+
+                AiProvider.GROQ -> result.sortedWith(
+                    compareByDescending<AiModelInfo> { it.id.contains("llama-3.3-70b") }
+                        .thenByDescending { it.supportsVision }
+                        .thenByDescending { it.id.contains("llama-4") }
+                        .thenBy { it.id }
+                )
+
+                AiProvider.MISTRAL -> result.sortedWith(
+                    compareByDescending<AiModelInfo> { it.id.contains("pixtral") }
+                        .thenByDescending { it.id.contains("mistral-small") }
+                        .thenByDescending { it.supportsVision }
+                        .thenBy { it.id }
+                )
+
+                else -> result.sortedWith(
+                    compareByDescending<AiModelInfo> { it.id == provider.defaultFallbackModel }
+                        .thenByDescending { it.supportsVision }
+                        .thenBy { it.id }
+                ).take(40)
+            }
+        }
+    }
+
+    private fun detectVisionSupport(provider: AiProvider, id: String, obj: JSONObject): Boolean {
+        val arch = obj.optJSONObject("architecture")
+        val modalities = arch?.optJSONArray("input_modalities")
+        if (modalities != null) {
+            for (m in 0 until modalities.length()) {
+                if (modalities.optString(m).equals("image", ignoreCase = true)) return true
+            }
+            return false
+        }
+        val lower = id.lowercase()
+        return when (provider) {
+            AiProvider.OPENAI -> lower.contains("gpt-4o") || lower.contains("gpt-4.1") || lower.contains("gpt-5") || lower.contains("vision") || lower.startsWith("o4")
+            AiProvider.MISTRAL -> lower.contains("pixtral") || lower.contains("mistral-small-3") || lower.contains("mistral-medium-3")
+            AiProvider.XAI -> lower.contains("vision") || lower.contains("grok-2") || lower.contains("grok-3") || lower.contains("grok-4")
+            else -> lower.contains("vision") ||
+                lower.contains("scout") ||
+                lower.contains("maverick") ||
+                lower.contains("vl") ||
+                lower.contains("pixtral") ||
+                lower.contains("gemini") ||
+                lower.contains("gpt-4o") ||
+                lower.contains("claude") ||
+                lower.contains("llava") ||
+                lower.contains("minicpm")
         }
     }
 
@@ -176,6 +339,8 @@ class AiServiceClient(
         userText: String,
         photoUri: Uri?,
         isLabelScan: Boolean = false,
+        labelBarcode: String? = null,
+        customBaseUrl: String = "",
         correctionLookup: suspend (String) -> AiCorrectionEntity? = { null },
         onPhase: (String, Float) -> Unit
     ): AiEstimationResult = withContext(Dispatchers.IO) {
@@ -204,8 +369,10 @@ class AiServiceClient(
 
         val systemPrompt = if (isLabelScan) LABEL_SCAN_SYSTEM_PROMPT else SYSTEM_PROMPT
         val promptText = if (isLabelScan) {
-            if (trimmedText.isNotBlank()) "Lies die Nährwerttabelle je 100 g exakt vom Foto ab. Zusatzinfo: $trimmedText. Nur JSON."
-            else "Lies die Nährwerttabelle je 100 g exakt vom Etikett-Foto ab. Nur JSON."
+            val barcodeHint = LabelNutritionNormalizer.normalizeBarcode(labelBarcode)
+                ?.let { " Barcode: $it." }.orEmpty()
+            if (trimmedText.isNotBlank()) "Lies die Nährwerttabelle exakt vom Etikett-Foto ab (inkl. Bezugsbasis 100 g / 100 ml / Portion und Einheiten).$barcodeHint Zusatzinfo: $trimmedText. Nur JSON."
+            else "Lies die Nährwerttabelle exakt vom Etikett-Foto ab (inkl. Bezugsbasis 100 g / 100 ml / Portion und Einheiten).$barcodeHint Nur JSON."
         } else {
             buildUserPrompt(trimmedText, hasImage = jpegBase64 != null)
         }
@@ -214,6 +381,7 @@ class AiServiceClient(
             provider = provider,
             modelId = modelId,
             apiKey = apiKey,
+            customBaseUrl = customBaseUrl,
             systemPrompt = systemPrompt,
             promptText = promptText,
             jpegBase64 = jpegBase64,
@@ -222,12 +390,16 @@ class AiServiceClient(
 
         onPhase("3/3 · Verify…", 0.88f)
 
+        val parsedLabelDraft = if (isLabelScan) {
+            parseLabelDraftFromJson(rawJsonResponse, labelBarcode)
+        } else null
+
         val (items, assumptions) = parseAndEnrichItems(
             rawResponse = rawJsonResponse,
             isLabelScan = isLabelScan,
             correctionLookup = correctionLookup
         )
-        if (items.isEmpty()) {
+        if (items.isEmpty() && parsedLabelDraft == null) {
             throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
         }
 
@@ -237,7 +409,8 @@ class AiServiceClient(
             durationSeconds = elapsedSec,
             providerUsed = provider,
             modelUsed = modelId,
-            assumptions = if (isLabelScan) emptyList() else assumptions
+            assumptions = if (isLabelScan) emptyList() else assumptions,
+            labelDraft = parsedLabelDraft
         )
     }
 
@@ -249,7 +422,8 @@ class AiServiceClient(
         remainingProteinG: Int,
         remainingCarbsG: Int,
         remainingFatG: Int,
-        languageCode: String = "de"
+        languageCode: String = "de",
+        customBaseUrl: String = ""
     ): List<MealSuggestion> = withContext(Dispatchers.IO) {
         val langHint = when (languageCode) {
             "en" -> "Answer in English."
@@ -270,6 +444,7 @@ JSON only, no prose:
             provider = provider,
             modelId = modelId,
             apiKey = apiKey,
+            customBaseUrl = customBaseUrl,
             systemPrompt = "You are a calm nutrition planner. Output strictly valid JSON.",
             promptText = prompt,
             jpegBase64 = null,
@@ -302,11 +477,13 @@ JSON only, no prose:
         provider: AiProvider,
         modelId: String,
         apiKey: String,
+        customBaseUrl: String,
         systemPrompt: String,
         promptText: String,
         jpegBase64: String?,
         onPhase: (String, Float) -> Unit
     ): String {
+        val baseUrl = resolveBaseUrl(provider, customBaseUrl)
         val retryDelaysMs = longArrayOf(1800L, 3500L, 5500L)
         var lastError: Exception? = null
         for (attempt in 0..retryDelaysMs.size) {
@@ -316,9 +493,10 @@ JSON only, no prose:
                 } else {
                     onPhase("Retry ${attempt}/${retryDelaysMs.size} · ${provider.displayName}…", 0.62f)
                 }
-                return when (provider) {
-                    AiProvider.GOOGLE -> callGoogleGemini(apiKey, modelId, systemPrompt, promptText, jpegBase64)
-                    AiProvider.GROQ -> callGroqChat(apiKey, modelId, systemPrompt, promptText, jpegBase64)
+                return when (provider.protocol) {
+                    AiProtocol.GOOGLE_GEMINI -> callGoogleGemini(apiKey, modelId, systemPrompt, promptText, jpegBase64)
+                    AiProtocol.ANTHROPIC_MESSAGES -> callAnthropicMessages(baseUrl, apiKey, modelId, systemPrompt, promptText, jpegBase64)
+                    AiProtocol.OPENAI_COMPATIBLE -> callOpenAiCompatibleChat(provider, baseUrl, apiKey, modelId, systemPrompt, promptText, jpegBase64)
                 }
             } catch (e: RetryableAiException) {
                 lastError = e
@@ -392,7 +570,8 @@ JSON only, no prose:
                 saltPer100g = null,
                 microsPer100g = MicroNutrients.EMPTY,
                 matchedLocalDb = false,
-                fromUserCorrection = true
+                fromUserCorrection = true,
+                reusedSavedCorrection = true
             )
         }
 
@@ -483,12 +662,74 @@ JSON only, no prose:
         }
     }
 
-    private fun callGroqChat(
+    private fun callAnthropicMessages(
+        baseUrl: String,
         apiKey: String,
         modelId: String,
         systemPrompt: String,
         promptText: String,
         jpegBase64: String?
+    ): String {
+        val contentArr = JSONArray().apply {
+            if (jpegBase64 != null) {
+                put(
+                    JSONObject()
+                        .put("type", "image")
+                        .put(
+                            "source",
+                            JSONObject()
+                                .put("type", "base64")
+                                .put("media_type", "image/jpeg")
+                                .put("data", jpegBase64)
+                        )
+                )
+            }
+            put(JSONObject().put("type", "text").put("text", promptText))
+        }
+
+        val payload = JSONObject().apply {
+            put("model", modelId)
+            put("max_tokens", 1800)
+            put("temperature", 0.1)
+            put("system", systemPrompt)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+        }
+
+        val req = Request.Builder()
+            .url("$baseUrl/messages")
+            .header("x-api-key", apiKey)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        httpClient.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (res.code in RETRYABLE_CODES) throw RetryableAiException(res.code, "HTTP ${res.code}")
+            if (!res.isSuccessful) throw mapHttpError(res.code)
+            val root = runCatching { JSONObject(body) }.getOrElse { throw AiServiceException(AiErrorKind.EMPTY_RESPONSE) }
+            val blocks = root.optJSONArray("content") ?: throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
+            val text = buildString {
+                for (i in 0 until blocks.length()) {
+                    val b = blocks.optJSONObject(i) ?: continue
+                    if (b.optString("type") == "text") {
+                        append(b.optString("text", ""))
+                    }
+                }
+            }
+            if (text.isBlank()) throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
+            return text
+        }
+    }
+
+    private fun callOpenAiCompatibleChat(
+        provider: AiProvider,
+        baseUrl: String,
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String,
+        promptText: String,
+        jpegBase64: String?,
+        includeJsonFormat: Boolean = true
     ): String {
         val messages = JSONArray()
         messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -511,28 +752,58 @@ JSON only, no prose:
             put("messages", messages)
             put("temperature", 0.1)
             put("max_tokens", 1800)
-            put("response_format", JSONObject().put("type", "json_object"))
+            if (includeJsonFormat && provider != AiProvider.CUSTOM) {
+                put("response_format", JSONObject().put("type", "json_object"))
+            }
         }
 
-        val req = Request.Builder()
-            .url("https://api.groq.com/openai/v1/chat/completions")
-            .header("Authorization", "Bearer $apiKey")
+        val reqBuilder = Request.Builder()
+            .url("$baseUrl/chat/completions")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+        if (apiKey.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer $apiKey")
+        }
+        if (provider == AiProvider.OPENROUTER) {
+            reqBuilder.header("HTTP-Referer", OPENROUTER_REFERER)
+            reqBuilder.header("X-Title", OPENROUTER_TITLE)
+        }
 
-        httpClient.newCall(req).execute().use { res ->
+        httpClient.newCall(reqBuilder.build()).execute().use { res ->
             val body = res.body?.string().orEmpty()
+            if (res.code == 400 && includeJsonFormat && provider != AiProvider.CUSTOM) {
+                return callOpenAiCompatibleChat(
+                    provider = provider,
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    modelId = modelId,
+                    systemPrompt = systemPrompt,
+                    promptText = promptText,
+                    jpegBase64 = jpegBase64,
+                    includeJsonFormat = false
+                )
+            }
             if (res.code in RETRYABLE_CODES) throw RetryableAiException(res.code, "HTTP ${res.code}")
             if (!res.isSuccessful) throw mapHttpError(res.code)
             val root = runCatching { JSONObject(body) }.getOrElse { throw AiServiceException(AiErrorKind.EMPTY_RESPONSE) }
             val choices = root.optJSONArray("choices") ?: throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
-            val text = choices.optJSONObject(0)?.optJSONObject("message")?.optString("content", "").orEmpty()
+            val messageObj = choices.optJSONObject(0)?.optJSONObject("message")
+                ?: throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
+            val rawContent = messageObj.opt("content")
+            val text = when (rawContent) {
+                is String -> rawContent
+                is JSONArray -> buildString {
+                    for (i in 0 until rawContent.length()) {
+                        append(rawContent.optJSONObject(i)?.optString("text", "").orEmpty())
+                    }
+                }
+                else -> ""
+            }
             if (text.isBlank()) throw AiServiceException(AiErrorKind.EMPTY_RESPONSE)
             return text
         }
     }
 
-    private suspend fun parseAndEnrichItems(
+    internal suspend fun parseAndEnrichItems(
         rawResponse: String,
         isLabelScan: Boolean,
         correctionLookup: suspend (String) -> AiCorrectionEntity?
@@ -602,7 +873,8 @@ JSON only, no prose:
                             microsPer100g = micros,
                             matchedLocalDb = false,
                             fromLabelScan = false,
-                            fromUserCorrection = true
+                            fromUserCorrection = true,
+                            reusedSavedCorrection = true
                         )
                     )
                     continue
@@ -704,6 +976,9 @@ JSON only, no prose:
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val RETRYABLE_CODES = setOf(429, 500, 502, 503, 504)
+        private const val ANTHROPIC_VERSION = "2023-06-01"
+        private const val OPENROUTER_REFERER = "https://github.com/openfuel"
+        private const val OPENROUTER_TITLE = "OpenFuel"
 
         val SYSTEM_PROMPT = """
 Du bist eine präzise, ehrliche Nährwert-Engine für den deutschen und bayerischen Markt.
@@ -724,11 +999,115 @@ Exaktes JSON-Schema:
 
         val LABEL_SCAN_SYSTEM_PROMPT = """
 Du bist ein präziser OCR-Scanner für Nährwert-Etiketten (Nährwerttabellen auf Verpackungen).
-Lies die gedruckten Werte JE 100 g (oder 100 ml) EXAKT vom Foto ab. Nichts schätzen, nichts erfinden.
-Alle nicht auf dem Etikett aufgedruckten Werte MÜSSEN strikt null sein.
-Wenn eine Portionsgröße (z. B. 1 Becher = 200 g) aufgedruckt ist, gib sie als portion_g an, sonst 100.
-ANTWORTE AUSSCHLIESSLICH mit gültigem JSON im selben Schema ohne Fließtext:
-{"assumptions":[],"items":[{"name":"Produktname vom Etikett oder 'Produkt'","brand":"Marke oder ''","portion_g":number,"kcal_100g":number,"protein_100g":number,"carbs_100g":number,"fat_100g":number,"fiber_100g":number|null,"sugar_100g":number|null,"salt_100g":number|null,"micros_100g":{"vit_a_ug":number|null,"vit_c_mg":number|null,"vit_d_ug":number|null,"vit_e_mg":number|null,"vit_k_ug":number|null,"vit_b1_mg":number|null,"vit_b2_mg":number|null,"vit_b3_mg":number|null,"vit_b6_mg":number|null,"vit_b12_ug":number|null,"folat_ug":number|null,"calcium_mg":number|null,"eisen_mg":number|null,"magnesium_mg":number|null,"kalium_mg":number|null,"natrium_mg":number|null,"zink_mg":number|null,"phosphor_mg":number|null,"jod_ug":number|null,"selen_ug":number|null}}]}
+Lies nur die tatsächlich lesbaren, gedruckten Werte vom Foto ab. Nichts schätzen, nichts erfinden.
+Jeder nicht ablesbare oder fehlende Wert MUSS strikt null sein (niemals 0 erfinden).
+Gib die erkannte Bezugsbasis exakt an: "PER_100G", "PER_100ML" oder "PER_SERVING".
+Wenn eine Portionsgröße (z. B. 200 g oder 250 ml) ablesbar ist, gib serving_size und serving_unit ("g" oder "ml") an, sonst null.
+Gib Energie als energy_kcal und/oder energy_kj an (wie auf dem Etikett gedruckt) und Salz als salt_g oder salt_mg.
+ANTWORTE AUSSCHLIESSLICH mit gültigem JSON ohne Fließtext:
+{"assumptions":[],"items":[{"name":"Produktname vom Etikett oder ''","brand":"Marke oder ''","basis":"PER_100G|PER_100ML|PER_SERVING","serving_size":number|null,"serving_unit":"g|ml","energy_kcal":number|null,"energy_kj":number|null,"protein":number|null,"carbs":number|null,"fat":number|null,"fiber":number|null,"sugar":number|null,"salt_g":number|null,"salt_mg":number|null,"micros_100g":{"vit_a_ug":number|null,"vit_c_mg":number|null,"vit_d_ug":number|null,"vit_e_mg":number|null,"vit_k_ug":number|null,"vit_b1_mg":number|null,"vit_b2_mg":number|null,"vit_b3_mg":number|null,"vit_b6_mg":number|null,"vit_b12_ug":number|null,"folat_ug":number|null,"calcium_mg":number|null,"eisen_mg":number|null,"magnesium_mg":number|null,"kalium_mg":number|null,"natrium_mg":number|null,"zink_mg":number|null,"phosphor_mg":number|null,"jod_ug":number|null,"selen_ug":number|null}}]}
         """.trimIndent()
+
+        /**
+         * Pure parser for AI label OCR JSON. Keeps unreadable/missing values strictly null
+         * and preserves detected basis (100 g / 100 ml / serving) and units (kcal / kJ, g / mg).
+         */
+        fun parseLabelDraftFromJson(rawResponse: String, barcode: String? = null): LabelNutritionDraft? {
+            val cleaned = rawResponse.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            val jsonText = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+            val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+            val obj = root.optJSONArray("items")?.optJSONObject(0) ?: root
+
+            fun JSONObject.optStrictDouble(vararg keys: String): Double? {
+                for (key in keys) {
+                    if (!has(key) || isNull(key)) continue
+                    val rawVal = opt(key)
+                    val parsed = when (rawVal) {
+                        is Number -> rawVal.toDouble().takeIf { it.isFinite() && it >= 0.0 }
+                        is String -> LabelNutritionNormalizer.parseOptionalDecimal(rawVal)
+                        else -> null
+                    }
+                    if (parsed != null) return parsed
+                }
+                return null
+            }
+
+            val basis = NutritionBasis.fromKey(obj.optString("basis", "PER_100G"))
+            val rawServingUnit = obj.optString("serving_unit", "").trim().lowercase()
+            val servingUnit = when {
+                rawServingUnit == "ml" || basis == NutritionBasis.PER_100ML -> "ml"
+                else -> "g"
+            }
+            val servingSize = obj.optStrictDouble("serving_size", "portion_g")
+                ?.takeIf { it > 0.0 }
+                ?: if (basis == NutritionBasis.PER_SERVING) null else 100.0
+
+            val kcal = obj.optStrictDouble("energy_kcal", "kcal_100g", "kcal")
+            val kj = obj.optStrictDouble("energy_kj", "kj_100g", "kj")
+            val (energyVal, energyUnit) = when {
+                kcal != null -> kcal to EnergyUnit.KCAL
+                kj != null -> kj to EnergyUnit.KJ
+                else -> null to EnergyUnit.KCAL
+            }
+
+            val saltG = obj.optStrictDouble("salt_g", "salt_100g", "salt")
+            val saltMg = obj.optStrictDouble("salt_mg")
+            val (saltVal, saltUnit) = when {
+                saltG != null -> saltG to SaltUnit.G
+                saltMg != null -> saltMg to SaltUnit.MG
+                else -> null to SaltUnit.G
+            }
+
+            val mObj = obj.optJSONObject("micros_100g") ?: obj.optJSONObject("micros")
+            val micros = MicroNutrients(
+                vitAUg = mObj?.optStrictDouble("vit_a_ug"),
+                vitCMg = mObj?.optStrictDouble("vit_c_mg"),
+                vitDUg = mObj?.optStrictDouble("vit_d_ug"),
+                vitEMg = mObj?.optStrictDouble("vit_e_mg"),
+                vitKUg = mObj?.optStrictDouble("vit_k_ug"),
+                vitB1Mg = mObj?.optStrictDouble("vit_b1_mg"),
+                vitB2Mg = mObj?.optStrictDouble("vit_b2_mg"),
+                vitB3Mg = mObj?.optStrictDouble("vit_b3_mg"),
+                vitB6Mg = mObj?.optStrictDouble("vit_b6_mg"),
+                vitB12Ug = mObj?.optStrictDouble("vit_b12_ug"),
+                folatUg = mObj?.optStrictDouble("folat_ug"),
+                calciumMg = mObj?.optStrictDouble("calcium_mg"),
+                eisenMg = mObj?.optStrictDouble("eisen_mg"),
+                magnesiumMg = mObj?.optStrictDouble("magnesium_mg"),
+                kaliumMg = mObj?.optStrictDouble("kalium_mg"),
+                natriumMg = mObj?.optStrictDouble("natrium_mg"),
+                zinkMg = mObj?.optStrictDouble("zink_mg"),
+                phosphorMg = mObj?.optStrictDouble("phosphor_mg"),
+                jodUg = mObj?.optStrictDouble("jod_ug"),
+                selenUg = mObj?.optStrictDouble("selen_ug")
+            )
+
+            val rawName = obj.optString("name", "").trim()
+            val cleanedName = if (rawName.equals("null", ignoreCase = true)) "" else rawName
+            val rawBrand = obj.optString("brand", "").trim()
+            val cleanedBrand = if (rawBrand.equals("null", ignoreCase = true)) "" else rawBrand
+
+            return LabelNutritionDraft(
+                barcode = LabelNutritionNormalizer.normalizeBarcode(barcode)
+                    ?: LabelNutritionNormalizer.normalizeBarcode(obj.optString("barcode", "")),
+                name = cleanedName,
+                brand = cleanedBrand,
+                basis = basis,
+                servingSizeAmount = servingSize,
+                servingUnit = servingUnit,
+                energyValue = energyVal,
+                energyUnit = energyUnit,
+                protein = obj.optStrictDouble("protein", "protein_100g"),
+                carbs = obj.optStrictDouble("carbs", "carbs_100g"),
+                fat = obj.optStrictDouble("fat", "fat_100g"),
+                fiber = obj.optStrictDouble("fiber", "fiber_100g"),
+                sugar = obj.optStrictDouble("sugar", "sugar_100g"),
+                saltValue = saltVal,
+                saltUnit = saltUnit,
+                microsPerBasis = micros
+            )
+        }
     }
 }

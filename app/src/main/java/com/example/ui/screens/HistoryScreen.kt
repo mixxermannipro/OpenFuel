@@ -69,9 +69,13 @@ import com.example.R
 import com.example.data.local.WeightLogEntity
 import com.example.data.repository.NutritionRepository
 import com.example.domain.WeeklyReviewSummary
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.example.ui.components.AnimatedIntText
 import com.example.ui.components.HapticEngine
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.StaggeredGlassAppear
 import com.example.ui.components.springClickable
 import com.example.ui.i18n.LocalAppFormatting
@@ -87,6 +91,7 @@ fun HistoryScreen(
     listState: LazyListState,
     onOpenWeightSheet: () -> Unit,
     onDeleteWeight: (String) -> Unit,
+    onOpenDate: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
@@ -94,6 +99,8 @@ fun HistoryScreen(
     var show30Days by remember { mutableStateOf(false) }
     val activePoints = if (show30Days) state.days30 else state.days7
     val activeAvg = if (show30Days) state.avg30Kcal else state.avg7Kcal
+    val trackedCount = if (show30Days) state.trackedDays30 else state.trackedDays7
+    val periodDays = if (show30Days) 30 else 7
     var selectedBarIndex by remember(show30Days, activePoints.size) {
         mutableIntStateOf((activePoints.size - 1).coerceAtLeast(0))
     }
@@ -155,45 +162,47 @@ fun HistoryScreen(
             }
         }
 
-        // Streak (with Rest Days) + Average Row
+        // Honest Average Basis (and optional calm Streak only when >= 1)
         item(key = "streak_row") {
             StaggeredGlassAppear(index = 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    LiquidGlassCard(
-                        modifier = Modifier.weight(1f),
-                        cornerRadius = 22.dp,
-                        contentPadding = PaddingValues(14.dp)
-                    ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = null,
-                                    tint = glass.carbs,
-                                    modifier = Modifier.size(18.dp)
+                    if (state.streakDays > 0) {
+                        LiquidGlassCard(
+                            modifier = Modifier.weight(1f),
+                            cornerRadius = 22.dp,
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocalFireDepartment,
+                                        contentDescription = null,
+                                        tint = glass.carbs,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = tr(R.string.streak),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.textSecondary
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                AnimatedIntText(
+                                    value = state.streakDays,
+                                    style = MaterialTheme.typography.displayMedium,
+                                    color = glass.textPrimary,
+                                    format = { "$it" }
                                 )
-                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = tr(R.string.streak),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = glass.textSecondary
+                                    text = tr(R.string.streak_with_rest),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = glass.textTertiary
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
-                            AnimatedIntText(
-                                value = state.streakDays,
-                                style = MaterialTheme.typography.displayMedium,
-                                color = glass.textPrimary,
-                                format = { "$it" }
-                            )
-                            Text(
-                                text = tr(R.string.streak_with_rest),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = glass.textTertiary
-                            )
                         }
                     }
 
@@ -222,10 +231,14 @@ fun HistoryScreen(
                                 value = activeAvg,
                                 style = MaterialTheme.typography.displayMedium,
                                 color = glass.textPrimary,
-                                format = { if (it == 0) "–" else fmt.formatInt(it) }
+                                format = { if (trackedCount == 0) "–" else fmt.formatInt(it) }
                             )
                             Text(
-                                text = tr(R.string.kcal_per_day),
+                                text = if (trackedCount > 0) {
+                                    tr(R.string.history_avg_basis_fmt, trackedCount, periodDays)
+                                } else {
+                                    tr(R.string.history_no_tracked_days)
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = glass.textTertiary
                             )
@@ -238,7 +251,7 @@ fun HistoryScreen(
         // Guilt-free Weekly Review Card
         item(key = "weekly_review") {
             StaggeredGlassAppear(index = 1) {
-                WeeklyReviewCard(review = state.weeklyReview)
+                WeeklyReviewCard(review = state.weeklyReview, goalEnabled = state.goalEnabled)
             }
         }
 
@@ -247,9 +260,13 @@ fun HistoryScreen(
             StaggeredGlassAppear(index = 2) {
                 CalorieBarChartCard(
                     points = activePoints,
+                    trackedCount = trackedCount,
+                    avgKcal = activeAvg,
                     targetKcal = state.targetKcal,
+                    goalEnabled = state.goalEnabled,
                     selectedIndex = selectedBarIndex,
-                    onSelectIndex = { selectedBarIndex = it }
+                    onSelectIndex = { selectedBarIndex = it },
+                    onOpenDate = onOpenDate
                 )
             }
         }
@@ -268,7 +285,7 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun WeeklyReviewCard(review: WeeklyReviewSummary) {
+private fun WeeklyReviewCard(review: WeeklyReviewSummary, goalEnabled: Boolean) {
     val glass = LocalGlassTokens.current
     val fmt = LocalAppFormatting.current
     val todayIso = remember { NutritionRepository.todayIso() }
@@ -310,12 +327,14 @@ private fun WeeklyReviewCard(review: WeeklyReviewSummary) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ReviewStatTile(
-                    label = tr(R.string.protein_days_hit),
-                    value = "${review.proteinDaysHit} / 7",
-                    accent = glass.protein,
-                    modifier = Modifier.weight(1f)
-                )
+                if (goalEnabled) {
+                    ReviewStatTile(
+                        label = tr(R.string.protein_days_hit),
+                        value = "${review.proteinDaysHit} / 7",
+                        accent = glass.protein,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 ReviewStatTile(
                     label = tr(R.string.best_day),
                     value = bestLabel,
@@ -381,25 +400,41 @@ private fun SegmentOption(
 @Composable
 private fun CalorieBarChartCard(
     points: List<DayBarPoint>,
+    trackedCount: Int,
+    avgKcal: Int,
     targetKcal: Int,
+    goalEnabled: Boolean,
     selectedIndex: Int,
-    onSelectIndex: (Int) -> Unit
+    onSelectIndex: (Int) -> Unit,
+    onOpenDate: (String) -> Unit
 ) {
     val glass = LocalGlassTokens.current
     val fmt = LocalAppFormatting.current
+    val reducedMotion = LocalReducedMotion.current
     val todayIso = remember { NutritionRepository.todayIso() }
     val yesterdayIso = remember { NutritionRepository.offsetDate(todayIso, -1) }
-    val growAnim = remember(points.size) { Animatable(0f) }
-    LaunchedEffect(points) {
-        growAnim.snapTo(0f)
-        growAnim.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow)
-        )
+    val growAnim = remember(points.size) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(points, reducedMotion) {
+        if (reducedMotion) {
+            growAnim.snapTo(1f)
+        } else {
+            growAnim.snapTo(0f)
+            growAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow)
+            )
+        }
     }
 
     val selected = points.getOrNull(selectedIndex)
-    val maxVal = max(targetKcal, points.maxOfOrNull { it.calories } ?: targetKcal).coerceAtLeast(1000)
+    val highestBar = points.maxOfOrNull { it.calories } ?: 0
+    val maxVal = if (goalEnabled) max(targetKcal, highestBar).coerceAtLeast(1000) else highestBar.coerceAtLeast(1000)
+    val chartA11y = tr(
+        R.string.history_chart_a11y_fmt,
+        trackedCount,
+        points.size,
+        if (trackedCount > 0) fmt.formatInt(avgKcal) else "–"
+    )
 
     LiquidGlassCard(
         modifier = Modifier
@@ -436,11 +471,13 @@ private fun CalorieBarChartCard(
                         )
                     }
                 }
-                Text(
-                    text = tr(R.string.history_target_line, fmt.formatInt(targetKcal)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = glass.textSecondary
-                )
+                if (goalEnabled) {
+                    Text(
+                        text = tr(R.string.history_target_line, fmt.formatInt(targetKcal)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.textSecondary
+                    )
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -450,6 +487,7 @@ private fun CalorieBarChartCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(172.dp)
+                    .semantics { contentDescription = chartA11y }
                     .pointerInput(points) {
                         detectTapGestures { offset ->
                             if (points.isNotEmpty() && size.width > 0) {
@@ -467,14 +505,16 @@ private fun CalorieBarChartCard(
                 val barW = (slotW * if (count <= 7) 0.48f else 0.62f).coerceIn(4.dp.toPx(), 26.dp.toPx())
                 val chartH = size.height - 16.dp.toPx()
 
-                val targetY = chartH * (1f - (targetKcal.toFloat() / maxVal.toFloat())).coerceIn(0f, 1f)
-                drawLine(
-                    color = glass.textTertiary.copy(alpha = 0.5f),
-                    start = Offset(0f, targetY),
-                    end = Offset(size.width, targetY),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
-                )
+                if (goalEnabled) {
+                    val targetY = chartH * (1f - (targetKcal.toFloat() / maxVal.toFloat())).coerceIn(0f, 1f)
+                    drawLine(
+                        color = glass.textTertiary.copy(alpha = 0.5f),
+                        start = Offset(0f, targetY),
+                        end = Offset(size.width, targetY),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+                    )
+                }
 
                 points.forEachIndexed { idx, pt ->
                     val ratio = (pt.calories.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f) * growAnim.value
@@ -485,7 +525,7 @@ private fun CalorieBarChartCard(
                     val isSel = idx == selectedIndex
                     val barColor = when {
                         pt.calories == 0 -> glass.ringTrack
-                        pt.calories > targetKcal + 120 -> if (isSel) glass.warning else glass.warning.copy(alpha = 0.72f)
+                        goalEnabled && pt.calories > targetKcal + 120 -> if (isSel) glass.warning else glass.warning.copy(alpha = 0.72f)
                         else -> if (isSel) glass.mint else glass.mint.copy(alpha = 0.68f)
                     }
 
@@ -514,15 +554,38 @@ private fun CalorieBarChartCard(
                 }
             }
 
-            if (selected != null && selected.calories > 0) {
+            if (selected != null) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("${tr(R.string.macro_protein)} ${selected.protein} g", style = MaterialTheme.typography.labelSmall, color = glass.protein)
-                    Text("${tr(R.string.macro_carbs_short)} ${selected.carbs} g", style = MaterialTheme.typography.labelSmall, color = glass.carbs)
-                    Text("${tr(R.string.macro_fat)} ${selected.fat} g", style = MaterialTheme.typography.labelSmall, color = glass.fat)
+                    if (selected.calories > 0) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("${tr(R.string.macro_protein)} ${selected.protein} g", style = MaterialTheme.typography.labelSmall, color = glass.protein)
+                            Text("${tr(R.string.macro_carbs_short)} ${selected.carbs} g", style = MaterialTheme.typography.labelSmall, color = glass.carbs)
+                            Text("${tr(R.string.macro_fat)} ${selected.fat} g", style = MaterialTheme.typography.labelSmall, color = glass.fat)
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .springClickable(RoundedCornerShape(12.dp)) { onOpenDate(selected.date) }
+                            .background(glass.mintContainer)
+                            .border(0.75.dp, glass.mint.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .testTag("history_open_selected_day")
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tr(R.string.history_open_day),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.mint
+                        )
+                    }
                 }
             }
         }
@@ -537,12 +600,17 @@ private fun WeightLogCard(
 ) {
     val glass = LocalGlassTokens.current
     val fmt = LocalAppFormatting.current
+    val reducedMotion = LocalReducedMotion.current
     val todayIso = remember { NutritionRepository.todayIso() }
     val yesterdayIso = remember { NutritionRepository.offsetDate(todayIso, -1) }
-    val drawProgress = remember(weights.size) { Animatable(0f) }
-    LaunchedEffect(weights) {
-        drawProgress.snapTo(0f)
-        drawProgress.animateTo(1f, animationSpec = tween(durationMillis = 850))
+    val drawProgress = remember(weights.size) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(weights, reducedMotion) {
+        if (reducedMotion) {
+            drawProgress.snapTo(1f)
+        } else {
+            drawProgress.snapTo(0f)
+            drawProgress.animateTo(1f, animationSpec = tween(durationMillis = 850))
+        }
     }
 
     val latest = weights.lastOrNull()
@@ -626,11 +694,17 @@ private fun WeightLogCard(
                 val minW = (weights.minOf { it.weightKg } - 0.8)
                 val maxW = (weights.maxOf { it.weightKg } + 0.8)
                 val span = (maxW - minW).coerceAtLeast(1.0)
+                val weightA11y = tr(
+                    R.string.history_weight_a11y_fmt,
+                    weights.size,
+                    latest?.let { fmt.formatWeight(it.weightKg) } ?: "–"
+                )
 
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(144.dp)
+                        .semantics { contentDescription = weightA11y }
                 ) {
                     val padH = 12.dp.toPx()
                     val padV = 14.dp.toPx()

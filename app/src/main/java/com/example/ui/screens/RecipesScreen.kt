@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MenuBook
@@ -59,6 +61,8 @@ import com.example.R
 import com.example.data.local.RecipeEntity
 import com.example.data.model.MealType
 import com.example.data.model.SearchProduct
+import com.example.data.repository.NutritionRepository
+import com.example.domain.PortionCalculator
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassSheet
 import com.example.ui.components.MacroPillChip
@@ -75,10 +79,12 @@ fun RecipesScreen(
     searchResults: List<SearchProduct>,
     searchQuery: String,
     listState: LazyListState,
+    selectedDate: String = NutritionRepository.todayIso(),
+    isSaving: Boolean = false,
     onSearchQueryChange: (String) -> Unit,
     onSaveRecipe: (RecipeEntity) -> Unit,
     onDeleteRecipe: (Long) -> Unit,
-    onLogRecipe: (RecipeEntity, MealType) -> Unit,
+    onLogRecipe: (RecipeEntity, MealType, Double, String, () -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
@@ -90,6 +96,7 @@ fun RecipesScreen(
 
     var selectedMeal by remember { mutableStateOf(MealType.MITTAGESSEN) }
     var showCreateSheet by remember { mutableStateOf(false) }
+    var recipeToLog by remember { mutableStateOf<RecipeEntity?>(null) }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -127,7 +134,7 @@ fun RecipesScreen(
                     Spacer(Modifier.width(8.dp))
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .springClickable(RoundedCornerShape(14.dp)) { showCreateSheet = true }
                             .background(glass.mintContainer)
                             .border(0.75.dp, glass.mint.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
@@ -142,7 +149,7 @@ fun RecipesScreen(
                 }
             }
 
-            // Meal target selector for 1-tap recipe logging
+            // Meal target selector for recipe logging
             item(key = "recipe_meal_selector") {
                 MealSelectorRow(selectedMeal = selectedMeal, onSelect = { selectedMeal = it })
             }
@@ -177,7 +184,7 @@ fun RecipesScreen(
                                 )
                                 Button(
                                     onClick = { showCreateSheet = true },
-                                    modifier = Modifier.heightIn(min = 44.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = glass.mint,
@@ -235,7 +242,7 @@ fun RecipesScreen(
                                 )
                                 IconButton(
                                     onClick = { onDeleteRecipe(recipe.id) },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
@@ -258,9 +265,9 @@ fun RecipesScreen(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .heightIn(min = 42.dp)
+                                        .heightIn(min = 48.dp)
                                         .springClickable(RoundedCornerShape(12.dp)) {
-                                            onLogRecipe(recipe, selectedMeal)
+                                            recipeToLog = recipe
                                         }
                                         .background(glass.mintContainer)
                                         .border(0.75.dp, glass.mint.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
@@ -281,6 +288,18 @@ fun RecipesScreen(
             }
         }
 
+        RecipeLogReviewSheet(
+            recipe = recipeToLog,
+            initialMeal = selectedMeal,
+            initialDate = selectedDate,
+            isSaving = isSaving,
+            onConfirm = { recipe, meal, servings, date, onSaved ->
+                selectedMeal = meal
+                onLogRecipe(recipe, meal, servings, date, onSaved)
+            },
+            onDismiss = { recipeToLog = null }
+        )
+
         CreateRecipeSheet(
             visible = showCreateSheet,
             searchQuery = searchQuery,
@@ -292,6 +311,208 @@ fun RecipesScreen(
             },
             onDismiss = { showCreateSheet = false }
         )
+    }
+}
+
+@Composable
+private fun RecipeLogReviewSheet(
+    recipe: RecipeEntity?,
+    initialMeal: MealType,
+    initialDate: String,
+    isSaving: Boolean,
+    onConfirm: (RecipeEntity, MealType, Double, String, () -> Unit) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val glass = LocalGlassTokens.current
+    val fmt = LocalAppFormatting.current
+    val pShort = tr(R.string.macro_protein_short)
+    val cShort = tr(R.string.macro_carbs_short)
+    val fShort = tr(R.string.macro_fat_short)
+
+    var meal by remember(recipe?.id) { mutableStateOf(initialMeal) }
+    var targetDate by remember(recipe?.id, initialDate) { mutableStateOf(initialDate) }
+    var servingsText by remember(recipe?.id) { mutableStateOf("1") }
+
+    val r = recipe
+    val baseServings = (r?.servings ?: 1).coerceAtLeast(1)
+    val multiplier = PortionCalculator.parseDecimal(servingsText)?.takeIf { it > 0.0 && it <= 20.0 }
+    val perServingKcal = (r?.totalCalories ?: 0.0) / baseServings
+    val perServingP = (r?.totalProtein ?: 0.0) / baseServings
+    val perServingC = (r?.totalCarbs ?: 0.0) / baseServings
+    val perServingF = (r?.totalFat ?: 0.0) / baseServings
+    val perServingGrams = (r?.totalGrams ?: 0.0) / baseServings
+
+    val effMult = multiplier ?: 1.0
+    val previewKcal = PortionCalculator.displayKcal(perServingKcal * effMult)
+    val previewP = PortionCalculator.displayMacroGrams(perServingP * effMult)
+    val previewC = PortionCalculator.displayMacroGrams(perServingC * effMult)
+    val previewF = PortionCalculator.displayMacroGrams(perServingF * effMult)
+    val todayIso = NutritionRepository.todayIso()
+
+    LiquidGlassSheet(
+        visible = r != null,
+        title = r?.name ?: tr(R.string.recipe_log_preview_title),
+        subtitle = tr(R.string.recipe_log_preview_title),
+        onDismiss = onDismiss
+    ) {
+        if (r != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                MealSelectorRow(selectedMeal = meal, onSelect = { meal = it })
+
+                // Date selector
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(glass.subtleFill)
+                        .border(0.75.dp, glass.border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(
+                        onClick = { targetDate = NutritionRepository.offsetDate(targetDate, -1) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = tr(R.string.prev_day),
+                            tint = glass.textPrimary
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(tr(R.string.review_date_label), style = MaterialTheme.typography.labelSmall, color = glass.textTertiary)
+                        Text(
+                            text = if (targetDate == todayIso) tr(R.string.today) else fmt.formatDate(targetDate),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = glass.textPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val next = NutritionRepository.offsetDate(targetDate, 1)
+                            if (next <= todayIso) targetDate = next
+                        },
+                        enabled = targetDate < todayIso,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = tr(R.string.next_day),
+                            tint = if (targetDate < todayIso) glass.textPrimary else glass.textTertiary
+                        )
+                    }
+                }
+
+                // Servings multiplier presets + decimal input
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = servingsText,
+                        onValueChange = { servingsText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("recipe_servings_multiplier_input"),
+                        label = { Text(tr(R.string.recipe_servings_multiplier)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = glass.mint,
+                            unfocusedBorderColor = glass.border
+                        )
+                    )
+                    listOf("0,5", "1", "1,5", "2").forEach { preset ->
+                        val active = servingsText == preset || (preset == "0,5" && servingsText == "0.5") || (preset == "1,5" && servingsText == "1.5")
+                        Box(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .springClickable(RoundedCornerShape(12.dp)) { servingsText = preset }
+                                .background(if (active) glass.mintContainer else glass.subtleFill)
+                                .border(0.75.dp, if (active) glass.mint.copy(alpha = 0.45f) else glass.border, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("${preset}×", style = MaterialTheme.typography.labelMedium, color = if (active) glass.mint else glass.textPrimary)
+                        }
+                    }
+                }
+
+                // Live total preview card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(glass.subtleFill)
+                        .border(0.75.dp, glass.border, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${fmt.formatInt(previewKcal)} kcal",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = glass.mint
+                        )
+                        Text(
+                            text = fmt.formatPortion(perServingGrams * effMult),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = glass.textSecondary
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MacroPillChip("$pShort $previewP", glass.protein, glass.proteinContainer)
+                        MacroPillChip("$cShort $previewC", glass.carbs, glass.carbsContainer)
+                        MacroPillChip("$fShort $previewF", glass.fat, glass.fatContainer)
+                    }
+                    if (r.ingredientsSummary.isNotBlank()) {
+                        Text(
+                            text = r.ingredientsSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.textTertiary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        val safeServings = multiplier ?: return@Button
+                        onConfirm(r, meal, safeServings, targetDate) {
+                            onDismiss()
+                        }
+                    },
+                    enabled = multiplier != null && !isSaving,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("confirm_recipe_log_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = glass.mint,
+                        contentColor = glass.onAccent
+                    )
+                ) {
+                    Text(
+                        text = if (isSaving) tr(R.string.review_saving) else tr(R.string.add_to_meal, mealLabelLocalized(meal)),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
     }
 }
 

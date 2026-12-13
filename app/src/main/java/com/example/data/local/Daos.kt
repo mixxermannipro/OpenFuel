@@ -58,6 +58,9 @@ interface FoodEntryDao {
 
     @Query("DELETE FROM food_entries WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM food_entries")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -73,6 +76,9 @@ interface DailyActivityDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(activity: DailyActivityEntity)
+
+    @Query("DELETE FROM daily_activity")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -91,6 +97,9 @@ interface WeightLogDao {
 
     @Query("DELETE FROM weight_logs WHERE date = :date")
     suspend fun deleteByDate(date: String)
+
+    @Query("DELETE FROM weight_logs")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -103,6 +112,9 @@ interface UserProfileDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(profile: UserProfileEntity)
+
+    @Query("DELETE FROM user_profile")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -124,6 +136,9 @@ interface FavoriteFoodDao {
 
     @Query("UPDATE favorite_foods SET isFavorite = :isFav WHERE id = :id")
     suspend fun setFavorite(id: Long, isFav: Boolean)
+
+    @Query("DELETE FROM favorite_foods")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -139,6 +154,9 @@ interface RecipeDao {
 
     @Query("DELETE FROM recipes WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM recipes")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -154,6 +172,9 @@ interface RestDayDao {
 
     @Query("DELETE FROM rest_days WHERE date = :date")
     suspend fun deleteByDate(date: String)
+
+    @Query("DELETE FROM rest_days")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -166,6 +187,9 @@ interface DailyWaterDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(water: DailyWaterEntity)
+
+    @Query("DELETE FROM daily_water")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -178,5 +202,31 @@ interface AiCorrectionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(correction: AiCorrectionEntity)
+
+    @Query("DELETE FROM ai_corrections")
+    suspend fun deleteAll()
 }
 
+@Dao
+interface PersonalProductDao {
+    @Query("SELECT * FROM personal_products ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<PersonalProductEntity>>
+
+    @Query("SELECT * FROM personal_products ORDER BY updatedAt DESC")
+    suspend fun getAllOnce(): List<PersonalProductEntity>
+
+    @Query("SELECT * FROM personal_products WHERE barcode = :barcode LIMIT 1")
+    suspend fun findByBarcode(barcode: String): PersonalProductEntity?
+
+    @Query("SELECT * FROM personal_products WHERE LOWER(name) = LOWER(:name) AND LOWER(brand) = LOWER(:brand) LIMIT 1")
+    suspend fun findByNameAndBrand(name: String, brand: String): PersonalProductEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(product: PersonalProductEntity): Long
+
+    @Query("DELETE FROM personal_products WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM personal_products")
+    suspend fun deleteAll()
+}

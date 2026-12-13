@@ -14,6 +14,7 @@ import com.example.data.local.DailyWaterEntity
 import com.example.data.local.FavoriteFoodEntity
 import com.example.data.local.FoodEntryEntity
 import com.example.data.local.LocalProductCatalog
+import com.example.data.local.PersonalProductEntity
 import com.example.data.local.RecipeEntity
 import com.example.data.local.RestDayEntity
 import com.example.data.local.SecureApiKeyVault
@@ -21,6 +22,13 @@ import com.example.data.local.SettingsDataStore
 import com.example.data.local.UserProfileEntity
 import com.example.data.local.VaultKeySummary
 import com.example.data.local.WeightLogEntity
+import com.example.domain.EnergyUnit
+import com.example.domain.LabelNutritionDraft
+import com.example.domain.LabelNutritionNormalizer
+import com.example.domain.NormalizedPersonalProduct
+import com.example.domain.NutritionBasis
+import com.example.domain.NutritionTotals
+import com.example.domain.SaltUnit
 import com.example.data.model.AiErrorKind
 import com.example.data.model.AiEstimatedItem
 import com.example.data.model.AiEstimationResult
@@ -33,6 +41,8 @@ import com.example.data.model.MealType
 import com.example.data.model.MicroNutrients
 import com.example.data.model.SearchProduct
 import com.example.data.network.AiServiceClient
+import com.example.data.network.OffBarcodeResult
+import com.example.data.network.OffSearchResult
 import com.example.data.network.OpenFoodFactsClient
 import com.example.health.HealthConnectManager
 import com.example.health.HealthConnectSnapshot
@@ -53,6 +63,25 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+sealed interface BarcodeLookupOutcome {
+    data class Found(val product: SearchProduct) : BarcodeLookupOutcome
+    data class NotFound(val barcode: String) : BarcodeLookupOutcome
+    data class Offline(val barcode: String) : BarcodeLookupOutcome
+    data class NetworkError(val barcode: String, val detail: String? = null) : BarcodeLookupOutcome
+}
+
+enum class RemoteSearchStatus {
+    IDLE,
+    OK,
+    OFFLINE,
+    NETWORK_ERROR
+}
+
+data class ProductSearchOutcome(
+    val results: List<SearchProduct>,
+    val remoteStatus: RemoteSearchStatus
+)
+
 class NutritionRepository(
     private val context: Context,
     private val db: AppDatabase,
@@ -71,6 +100,7 @@ class NutritionRepository(
     val allWeights: Flow<List<WeightLogEntity>> = db.weightLogDao().observeAllWeights()
     val favorites: Flow<List<FavoriteFoodEntity>> = db.favoriteFoodDao().observeFavorites()
     val recents: Flow<List<FavoriteFoodEntity>> = db.favoriteFoodDao().observeRecents()
+    val personalProducts: Flow<List<PersonalProductEntity>> = db.personalProductDao().observeAll()
     val recipes: Flow<List<RecipeEntity>> = db.recipeDao().observeRecipes()
     val restDates: Flow<List<String>> = db.restDayDao().observeRestDates()
     val loggedDatesDesc: Flow<List<String>> = db.foodEntryDao().observeLoggedDatesDesc()
@@ -78,6 +108,10 @@ class NutritionRepository(
     val aiDraft: Flow<AiDraftState> = settings.aiDraft
     val appPreferences: Flow<AppPreferencesState> = settings.appPreferences
     val vaultSummary: StateFlow<VaultKeySummary> = vault.summary
+
+    private fun safeRefreshWidget() {
+        runCatching { OpenFuelWidgetProvider.requestRefresh(context) }
+    }
 
     fun observeEntriesForDate(date: String): Flow<List<FoodEntryEntity>> =
         db.foodEntryDao().observeEntriesForDate(date)
@@ -99,30 +133,43 @@ class NutritionRepository(
 
     fun serializeMicros(micros: MicroNutrients): String = microAdapter.toJson(micros)
 
-    suspend fun localCatalogCount(): Int = localCatalog.getAll().size
+    suspend fun localCatalogCount(): Int =
+        localCatalog.getAll().size + db.personalProductDao().getAllOnce().size
 
     suspend fun saveProfile(profile: UserProfileEntity) {
         db.userProfileDao().upsert(profile)
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun completeOnboarding(profile: UserProfileEntity) {
         val completed = profile.copy(onboardingCompleted = true)
         db.userProfileDao().upsert(completed)
         db.weightLogDao().upsert(WeightLogEntity(date = todayIso(), weightKg = completed.weightKg))
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun updateCalorieDelta(delta: Int) {
         val current = db.userProfileDao().getProfileOnce() ?: UserProfileEntity(onboardingCompleted = true)
         db.userProfileDao().upsert(current.copy(calorieDelta = delta.coerceIn(-1000, 800)))
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun setAdaptiveEnabled(enabled: Boolean) {
         val current = db.userProfileDao().getProfileOnce() ?: UserProfileEntity(onboardingCompleted = true)
         db.userProfileDao().upsert(current.copy(adaptiveEnabled = enabled))
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
+    }
+
+    suspend fun setGoalEnabled(enabled: Boolean) {
+        val current = db.userProfileDao().getProfileOnce() ?: UserProfileEntity(onboardingCompleted = true)
+        db.userProfileDao().upsert(current.copy(onboardingCompleted = true, goalEnabled = enabled))
+        safeRefreshWidget()
+    }
+
+    suspend fun deleteAllLocalData() {
+        backupManager.deleteAllLocalData()
+        settings.clearAiDraft()
+        safeRefreshWidget()
     }
 
     suspend fun saveManualActiveCalories(date: String, activeCalories: Int) {
@@ -133,13 +180,13 @@ class NutritionRepository(
                 manualOverride = true
             )
         )
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun clearManualActiveOverride(date: String) {
         val existing = db.dailyActivityDao().getActivityOnce(date) ?: DailyActivityEntity(date = date)
         db.dailyActivityDao().upsert(existing.copy(manualOverride = false))
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun syncFromHealthConnect(): HealthConnectSnapshot? {
@@ -170,7 +217,7 @@ class NutritionRepository(
             }
         }
         settings.setLastHealthConnectSyncAt(System.currentTimeMillis())
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
         return snap
     }
 
@@ -185,7 +232,7 @@ class NutritionRepository(
         if (prefs.healthConnectEnabled && healthConnect.hasAllPermissions()) {
             healthConnect.writeWeight(date, weightKg)
         }
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun deleteWeight(date: String) {
@@ -220,23 +267,26 @@ class NutritionRepository(
         grams: Double,
         markFavorite: Boolean = false
     ) {
-        val factor = grams / 100.0
-        val scaledMicros = product.microsPer100g.scaled(factor)
+        val scaled = NutritionTotals.scaleProductPortion(product, grams)
         val entry = FoodEntryEntity(
             date = date,
             mealType = mealType.name,
             name = product.name,
             brand = product.brand,
             barcode = product.barcode,
-            portionGrams = grams,
-            calories = product.kcalPer100g * factor,
-            protein = product.proteinPer100g * factor,
-            carbs = product.carbsPer100g * factor,
-            fat = product.fatPer100g * factor,
-            fiber = product.fiberPer100g?.times(factor),
-            sugar = product.sugarPer100g?.times(factor),
-            salt = product.saltPer100g?.times(factor),
-            microsJson = serializeMicros(scaledMicros),
+            portionGrams = scaled.portionAmount,
+            unitSymbol = scaled.unitSymbol,
+            calories = scaled.calories,
+            protein = scaled.protein,
+            carbs = scaled.carbs,
+            fat = scaled.fat,
+            proteinUnknown = scaled.proteinUnknown,
+            carbsUnknown = scaled.carbsUnknown,
+            fatUnknown = scaled.fatUnknown,
+            fiber = scaled.fiber,
+            sugar = scaled.sugar,
+            salt = scaled.salt,
+            microsJson = serializeMicros(scaled.micros),
             source = product.source.name
         )
         val rowId = db.foodEntryDao().insert(entry)
@@ -246,17 +296,23 @@ class NutritionRepository(
             brand = product.brand,
             barcode = product.barcode,
             defaultGrams = grams,
+            unitSymbol = product.unitSymbol,
+            gramsPerPiece = product.gramsPerPiece,
             kcal100 = product.kcalPer100g,
             protein100 = product.proteinPer100g,
             carbs100 = product.carbsPer100g,
             fat100 = product.fatPer100g,
+            proteinUnknown = product.proteinUnknown,
+            carbsUnknown = product.carbsUnknown,
+            fatUnknown = product.fatUnknown,
             fiber100 = product.fiberPer100g,
             sugar100 = product.sugarPer100g,
             salt100 = product.saltPer100g,
             micros100 = product.microsPer100g,
+            source = product.source,
             forceFavorite = markFavorite
         )
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun addManualEntry(
@@ -271,18 +327,30 @@ class NutritionRepository(
         totalFiber: Double?,
         totalSugar: Double?,
         totalSalt: Double?,
-        saveAsFavorite: Boolean
+        saveAsFavorite: Boolean,
+        brand: String = "",
+        unitSymbol: String = "g",
+        gramsPerPiece: Double? = null,
+        proteinUnknown: Boolean = false,
+        carbsUnknown: Boolean = false,
+        fatUnknown: Boolean = false
     ) {
+        val cleanName = name.trim()
+        val cleanBrand = brand.trim()
         val entry = FoodEntryEntity(
             date = date,
             mealType = mealType.name,
-            name = name.trim(),
-            brand = "",
+            name = cleanName,
+            brand = cleanBrand,
             portionGrams = grams,
+            unitSymbol = unitSymbol,
             calories = totalKcal,
-            protein = totalProtein,
-            carbs = totalCarbs,
-            fat = totalFat,
+            protein = if (proteinUnknown) 0.0 else totalProtein,
+            carbs = if (carbsUnknown) 0.0 else totalCarbs,
+            fat = if (fatUnknown) 0.0 else totalFat,
+            proteinUnknown = proteinUnknown,
+            carbsUnknown = carbsUnknown,
+            fatUnknown = fatUnknown,
             fiber = totalFiber,
             sugar = totalSugar,
             salt = totalSalt,
@@ -293,24 +361,37 @@ class NutritionRepository(
         maybeWriteNutritionToHealthConnect(entry.copy(id = rowId))
         val factor = if (grams > 0.0) 100.0 / grams else 1.0
         upsertRecentOrFavorite(
-            name = name.trim(),
-            brand = "",
+            name = cleanName,
+            brand = cleanBrand,
             barcode = null,
             defaultGrams = grams,
+            unitSymbol = unitSymbol,
+            gramsPerPiece = gramsPerPiece,
             kcal100 = totalKcal * factor,
-            protein100 = totalProtein * factor,
-            carbs100 = totalCarbs * factor,
-            fat100 = totalFat * factor,
+            protein100 = if (proteinUnknown) 0.0 else totalProtein * factor,
+            carbs100 = if (carbsUnknown) 0.0 else totalCarbs * factor,
+            fat100 = if (fatUnknown) 0.0 else totalFat * factor,
+            proteinUnknown = proteinUnknown,
+            carbsUnknown = carbsUnknown,
+            fatUnknown = fatUnknown,
             fiber100 = totalFiber?.times(factor),
             sugar100 = totalSugar?.times(factor),
             salt100 = totalSalt?.times(factor),
             micros100 = MicroNutrients.EMPTY,
+            source = FoodSource.MANUAL,
             forceFavorite = saveAsFavorite
         )
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
-    suspend fun addAiItems(date: String, mealType: MealType, items: List<AiEstimatedItem>) {
+    suspend fun addAiItems(
+        date: String,
+        mealType: MealType,
+        items: List<AiEstimatedItem>,
+        updateSavedTemplates: Boolean = false
+    ) {
+        if (items.isEmpty()) return
+        val now = System.currentTimeMillis()
         items.forEach { item ->
             val entity = FoodEntryEntity(
                 date = date,
@@ -328,8 +409,26 @@ class NutritionRepository(
                 microsJson = serializeMicros(item.totalMicros),
                 source = item.resolvedSource.name
             )
-            val rowId = db.foodEntryDao().insert(entity)
+            val rowId = db.foodEntryDao().insert(entry = entity)
             maybeWriteNutritionToHealthConnect(entity.copy(id = rowId))
+
+            // Update saved correction template ONLY on explicit user opt-in for edited items
+            if (updateSavedTemplates && item.editedInSession && item.portionGrams > 0.0) {
+                saveUserCorrection(
+                    name = item.name,
+                    preferredGrams = item.portionGrams,
+                    kcalPer100g = item.kcalPer100g,
+                    proteinPer100g = item.proteinPer100g,
+                    carbsPer100g = item.carbsPer100g,
+                    fatPer100g = item.fatPer100g
+                )
+            }
+
+            val recentSource = if (item.reusedSavedCorrection || item.editedInSession) {
+                FoodSource.PERSONAL
+            } else {
+                item.resolvedSource
+            }
             upsertRecentOrFavorite(
                 name = item.name,
                 brand = item.brand,
@@ -343,10 +442,46 @@ class NutritionRepository(
                 sugar100 = item.sugarPer100g,
                 salt100 = item.saltPer100g,
                 micros100 = item.microsPer100g,
-                forceFavorite = false
+                source = recentSource,
+                forceFavorite = false,
+                lastUsedAt = now
             )
         }
-        OpenFuelWidgetProvider.requestRefresh(context)
+
+        // For confirmed multi-ingredient meals, also store a combined meal entry at the top of
+        // Recents so the entire confirmed meal can be re-logged in one tap with zero AI calls.
+        if (items.size > 1) {
+            val totalGrams = items.sumOf { it.portionGrams }.coerceAtLeast(1.0)
+            val scaleTo100 = 100.0 / totalGrams
+            val totalKcal = items.sumOf { it.totalKcal }
+            val totalProtein = items.sumOf { it.totalProtein }
+            val totalCarbs = items.sumOf { it.totalCarbs }
+            val totalFat = items.sumOf { it.totalFat }
+            val fibers = items.mapNotNull { it.totalFiber }
+            val sugars = items.mapNotNull { it.totalSugar }
+            val salts = items.mapNotNull { it.totalSalt }
+            val totalMicros = items.fold(MicroNutrients.EMPTY) { acc, it -> acc + it.totalMicros }
+            val combinedName = items.joinToString(" + ") { it.name.trim() }.take(80)
+
+            upsertRecentOrFavorite(
+                name = combinedName,
+                brand = "${items.size}×",
+                barcode = null,
+                defaultGrams = totalGrams,
+                kcal100 = totalKcal * scaleTo100,
+                protein100 = totalProtein * scaleTo100,
+                carbs100 = totalCarbs * scaleTo100,
+                fat100 = totalFat * scaleTo100,
+                fiber100 = if (fibers.isEmpty()) null else fibers.sum() * scaleTo100,
+                sugar100 = if (sugars.isEmpty()) null else sugars.sum() * scaleTo100,
+                salt100 = if (salts.isEmpty()) null else salts.sum() * scaleTo100,
+                micros100 = totalMicros.scaled(scaleTo100),
+                source = FoodSource.PERSONAL,
+                forceFavorite = false,
+                lastUsedAt = now + 5L
+            )
+        }
+        safeRefreshWidget()
     }
 
     suspend fun saveUserCorrection(
@@ -372,7 +507,7 @@ class NutritionRepository(
         )
     }
 
-    suspend fun updateEntry(entry: FoodEntryEntity, rememberCorrection: Boolean = true) {
+    suspend fun updateEntry(entry: FoodEntryEntity, rememberCorrection: Boolean = false) {
         db.foodEntryDao().update(entry)
         maybeWriteNutritionToHealthConnect(entry)
         if (rememberCorrection && entry.portionGrams > 0.0) {
@@ -386,17 +521,17 @@ class NutritionRepository(
                 fatPer100g = entry.fat * scale
             )
         }
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun restoreEntry(entry: FoodEntryEntity) {
         db.foodEntryDao().insert(entry.copy(id = 0))
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun deleteEntry(id: Long) {
         db.foodEntryDao().deleteById(id)
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun copyYesterdayMeal(targetDate: String, mealType: MealType): Int {
@@ -405,7 +540,7 @@ class NutritionRepository(
         if (entries.isEmpty()) return 0
         val copied = entries.map { it.copy(id = 0, date = targetDate, createdAt = System.currentTimeMillis()) }
         db.foodEntryDao().insertAll(copied)
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
         return copied.size
     }
 
@@ -414,7 +549,7 @@ class NutritionRepository(
         if (entries.isEmpty()) return 0
         val copied = entries.map { it.copy(id = 0, date = targetDate, createdAt = System.currentTimeMillis()) }
         db.foodEntryDao().insertAll(copied)
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
         return copied.size
     }
 
@@ -429,26 +564,26 @@ class NutritionRepository(
     }
 
     suspend fun logRecipeServing(date: String, mealType: MealType, recipe: RecipeEntity, servingsCount: Double = 1.0) {
-        val factor = servingsCount / recipe.servings.coerceAtLeast(1).toDouble()
+        val scaled = NutritionTotals.scaleRecipeServings(recipe, servingsCount, ::parseMicros)
         val entry = FoodEntryEntity(
             date = date,
             mealType = mealType.name,
             name = recipe.name,
             brand = "",
-            portionGrams = recipe.totalGrams * factor,
-            calories = recipe.totalCalories * factor,
-            protein = recipe.totalProtein * factor,
-            carbs = recipe.totalCarbs * factor,
-            fat = recipe.totalFat * factor,
-            fiber = recipe.totalFiber?.times(factor),
-            sugar = recipe.totalSugar?.times(factor),
-            salt = recipe.totalSalt?.times(factor),
-            microsJson = recipe.microsJson,
+            portionGrams = scaled.portionAmount,
+            calories = scaled.calories,
+            protein = scaled.protein,
+            carbs = scaled.carbs,
+            fat = scaled.fat,
+            fiber = scaled.fiber,
+            sugar = scaled.sugar,
+            salt = scaled.salt,
+            microsJson = serializeMicros(scaled.micros),
             source = FoodSource.RECIPE.name
         )
         val rowId = db.foodEntryDao().insert(entry)
         maybeWriteNutritionToHealthConnect(entry.copy(id = rowId))
-        OpenFuelWidgetProvider.requestRefresh(context)
+        safeRefreshWidget()
     }
 
     suspend fun toggleFavorite(id: Long, isFav: Boolean) {
@@ -461,7 +596,7 @@ class NutritionRepository(
         name = fav.name,
         brand = fav.brand,
         defaultGrams = fav.defaultGrams,
-        portionLabel = "${fav.defaultGrams.toInt()} g",
+        portionLabel = "${kotlin.math.round(fav.defaultGrams).toInt()} ${fav.unitSymbol}",
         kcalPer100g = fav.kcalPer100g,
         proteinPer100g = fav.proteinPer100g,
         carbsPer100g = fav.carbsPer100g,
@@ -470,7 +605,12 @@ class NutritionRepository(
         sugarPer100g = fav.sugarPer100g,
         saltPer100g = fav.saltPer100g,
         microsPer100g = parseMicros(fav.microsJson),
-        source = FoodSource.LOCAL_DB
+        source = FoodSource.fromKey(fav.source),
+        unitSymbol = fav.unitSymbol,
+        gramsPerPiece = fav.gramsPerPiece,
+        proteinUnknown = fav.proteinUnknown,
+        carbsUnknown = fav.carbsUnknown,
+        fatUnknown = fav.fatUnknown
     )
 
     private suspend fun upsertRecentOrFavorite(
@@ -486,7 +626,14 @@ class NutritionRepository(
         sugar100: Double?,
         salt100: Double?,
         micros100: MicroNutrients,
-        forceFavorite: Boolean
+        source: FoodSource = FoodSource.LOCAL_DB,
+        forceFavorite: Boolean,
+        lastUsedAt: Long = System.currentTimeMillis(),
+        unitSymbol: String = "g",
+        gramsPerPiece: Double? = null,
+        proteinUnknown: Boolean = false,
+        carbsUnknown: Boolean = false,
+        fatUnknown: Boolean = false
     ) {
         val existing = db.favoriteFoodDao().findByNameAndBrand(name, brand)
         val entity = FavoriteFoodEntity(
@@ -495,30 +642,187 @@ class NutritionRepository(
             brand = brand,
             barcode = barcode ?: existing?.barcode,
             defaultGrams = defaultGrams,
+            unitSymbol = unitSymbol,
+            gramsPerPiece = gramsPerPiece ?: existing?.gramsPerPiece,
             kcalPer100g = kcal100,
             proteinPer100g = protein100,
             carbsPer100g = carbs100,
             fatPer100g = fat100,
+            proteinUnknown = proteinUnknown,
+            carbsUnknown = carbsUnknown,
+            fatUnknown = fatUnknown,
             fiberPer100g = fiber100,
             sugarPer100g = sugar100,
             saltPer100g = salt100,
             microsJson = serializeMicros(micros100),
+            source = source.name,
             isFavorite = forceFavorite || (existing?.isFavorite == true),
-            lastUsedAt = System.currentTimeMillis()
+            lastUsedAt = lastUsedAt
         )
         db.favoriteFoodDao().upsert(entity)
     }
 
-    // --- Search & Barcode (deduplicated by barcode + normalized name/brand) ---
+    // --- Personal Products (Explicit confirmation only, strictly local, never auto-uploaded) ---
+
+    suspend fun savePersonalProduct(normalized: NormalizedPersonalProduct): PersonalProductEntity {
+        val cleanBarcode = LabelNutritionNormalizer.normalizeBarcode(normalized.barcode)
+        val existing = if (cleanBarcode != null) {
+            db.personalProductDao().findByBarcode(cleanBarcode)
+        } else {
+            db.personalProductDao().findByNameAndBrand(normalized.name, normalized.brand)
+        }
+        val now = System.currentTimeMillis()
+        val entity = PersonalProductEntity(
+            id = existing?.id ?: 0,
+            barcode = cleanBarcode,
+            name = normalized.name,
+            brand = normalized.brand,
+            nutritionBasis = normalized.basis.storageKey,
+            servingSizeAmount = normalized.servingSizeAmount,
+            servingUnit = normalized.servingUnit,
+            preferredEnergyUnit = normalized.preferredEnergyUnit.storageKey,
+            preferredSaltUnit = normalized.preferredSaltUnit.storageKey,
+            kcalPer100 = normalized.kcalPer100,
+            proteinPer100 = normalized.proteinPer100,
+            carbsPer100 = normalized.carbsPer100,
+            fatPer100 = normalized.fatPer100,
+            fiberPer100 = normalized.fiberPer100,
+            sugarPer100 = normalized.sugarPer100,
+            saltPer100 = normalized.saltPer100,
+            microsJson = serializeMicros(normalized.microsPer100),
+            createdAt = existing?.createdAt ?: now,
+            updatedAt = now
+        )
+        val savedId = db.personalProductDao().upsert(entity)
+        return entity.copy(id = if (existing != null) existing.id else savedId)
+    }
+
+    suspend fun findPersonalProductByBarcode(barcode: String): PersonalProductEntity? {
+        val clean = LabelNutritionNormalizer.normalizeBarcode(barcode) ?: return null
+        return db.personalProductDao().findByBarcode(clean)
+    }
+
+    suspend fun deletePersonalProduct(id: Long) {
+        db.personalProductDao().deleteById(id)
+    }
+
+    fun personalProductToSearchProduct(entity: PersonalProductEntity): SearchProduct {
+        val basis = NutritionBasis.fromKey(entity.nutritionBasis)
+        val unit = if (entity.servingUnit.equals("ml", ignoreCase = true) || basis == NutritionBasis.PER_100ML) "ml" else "g"
+        val servingInt = kotlin.math.round(entity.servingSizeAmount).toInt().coerceAtLeast(1)
+        val portionLabel = when (basis) {
+            NutritionBasis.PER_100ML -> "100 ml"
+            NutritionBasis.PER_SERVING -> "$servingInt $unit"
+            NutritionBasis.PER_100G -> if (servingInt != 100) "$servingInt $unit" else "100 g"
+        }
+        return SearchProduct(
+            id = "personal_${entity.id}",
+            barcode = entity.barcode,
+            name = entity.name,
+            brand = entity.brand,
+            defaultGrams = entity.servingSizeAmount.takeIf { it > 0.0 } ?: 100.0,
+            portionLabel = portionLabel,
+            kcalPer100g = entity.kcalPer100,
+            proteinPer100g = entity.proteinPer100 ?: 0.0,
+            carbsPer100g = entity.carbsPer100 ?: 0.0,
+            fatPer100g = entity.fatPer100 ?: 0.0,
+            fiberPer100g = entity.fiberPer100,
+            sugarPer100g = entity.sugarPer100,
+            saltPer100g = entity.saltPer100,
+            microsPer100g = parseMicros(entity.microsJson),
+            source = FoodSource.PERSONAL,
+            unitSymbol = unit,
+            proteinUnknown = entity.proteinPer100 == null,
+            carbsUnknown = entity.carbsPer100 == null,
+            fatUnknown = entity.fatPer100 == null
+        )
+    }
+
+    fun personalProductToDraft(entity: PersonalProductEntity): LabelNutritionDraft {
+        val basis = NutritionBasis.fromKey(entity.nutritionBasis)
+        val energyUnit = EnergyUnit.fromKey(entity.preferredEnergyUnit)
+        val saltUnit = SaltUnit.fromKey(entity.preferredSaltUnit)
+        val factor = when (basis) {
+            NutritionBasis.PER_100G, NutritionBasis.PER_100ML -> 1.0
+            NutritionBasis.PER_SERVING -> (entity.servingSizeAmount.takeIf { it > 0.0 } ?: 100.0) / 100.0
+        }
+        val kcalInBasis = entity.kcalPer100 * factor
+        val saltInBasisG = entity.saltPer100?.times(factor)
+        return LabelNutritionDraft(
+            barcode = entity.barcode,
+            name = entity.name,
+            brand = entity.brand,
+            basis = basis,
+            servingSizeAmount = entity.servingSizeAmount,
+            servingUnit = entity.servingUnit,
+            energyValue = LabelNutritionNormalizer.convertEnergy(kcalInBasis, EnergyUnit.KCAL, energyUnit),
+            energyUnit = energyUnit,
+            protein = entity.proteinPer100?.times(factor),
+            carbs = entity.carbsPer100?.times(factor),
+            fat = entity.fatPer100?.times(factor),
+            fiber = entity.fiberPer100?.times(factor),
+            sugar = entity.sugarPer100?.times(factor),
+            saltValue = LabelNutritionNormalizer.convertSalt(saltInBasisG, SaltUnit.G, saltUnit),
+            saltUnit = saltUnit,
+            microsPerBasis = parseMicros(entity.microsJson).scaled(factor)
+        )
+    }
+
+    // --- Search & Barcode (Personal first, then bundled local catalog, then Open Food Facts if online) ---
+
+    private suspend fun searchPersonalProducts(query: String, limit: Int = 25): List<SearchProduct> {
+        val all = db.personalProductDao().getAllOnce()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            return all.take(limit).map { personalProductToSearchProduct(it) }
+        }
+        val q = normalizeName(trimmed)
+        val digits = LabelNutritionNormalizer.normalizeBarcode(trimmed)
+        val tokens = q.split(" ").filter { it.isNotBlank() }
+
+        return all.mapNotNull { product ->
+            val pName = normalizeName(product.name)
+            val haystack = normalizeName("${product.name} ${product.brand} ${product.barcode.orEmpty()}")
+            val score = when {
+                digits != null && product.barcode == digits -> 2000
+                pName == q && q.isNotBlank() -> 1000
+                q.isNotBlank() && pName.startsWith(q) -> 600
+                tokens.isNotEmpty() && tokens.all { haystack.contains(it) } -> 300 + tokens.size * 25
+                else -> {
+                    val matches = tokens.count { haystack.contains(it) }
+                    if (matches > 0 && matches >= (tokens.size + 1) / 2) matches * 40 else 0
+                }
+            }
+            if (score > 0) product to score else null
+        }
+            .sortedByDescending { it.second }
+            .take(limit)
+            .map { personalProductToSearchProduct(it.first) }
+    }
 
     suspend fun searchProducts(query: String, isOnline: Boolean): List<SearchProduct> {
-        val localMatches = localCatalog.search(query).map { it.toSearchProduct() }
-        if (!isOnline || query.trim().length < 2) return localMatches
+        val personalMatches = searchPersonalProducts(query)
+        val seenBarcodes = personalMatches.mapNotNull { it.barcode }.toMutableSet()
+        val seenKeys = personalMatches.map { normalizeName(it.name) }.toMutableSet()
+
+        val localMatches = localCatalog.search(query)
+            .map { it.toSearchProduct() }
+            .filter { item ->
+                val barcodeDup = item.barcode != null && item.barcode in seenBarcodes
+                if (!barcodeDup) {
+                    item.barcode?.let { seenBarcodes.add(it) }
+                    val nameKey = normalizeName(item.name)
+                    if (nameKey.isNotBlank()) seenKeys.add(nameKey)
+                    true
+                } else {
+                    false
+                }
+            }
+
+        val combinedLocal = personalMatches + localMatches
+        if (!isOnline || query.trim().length < 2) return combinedLocal
 
         val offMatches = offClient.searchGerman(query)
-        val seenBarcodes = localMatches.mapNotNull { it.barcode }.toMutableSet()
-        val seenKeys = localMatches.map { normalizeName(it.name) }.toMutableSet()
-
         val dedupedOff = offMatches.filter { item ->
             val barcodeDup = item.barcode != null && item.barcode in seenBarcodes
             val nameKey = normalizeName(item.name)
@@ -531,13 +835,87 @@ class NutritionRepository(
                 false
             }
         }
-        return localMatches + dedupedOff
+        return combinedLocal + dedupedOff
+    }
+
+    suspend fun searchProductsDetailed(query: String, isOnline: Boolean): ProductSearchOutcome {
+        val personalMatches = searchPersonalProducts(query)
+        val seenBarcodes = personalMatches.mapNotNull { it.barcode }.toMutableSet()
+        val seenKeys = personalMatches.map { normalizeName(it.name) }.toMutableSet()
+
+        val localMatches = localCatalog.search(query)
+            .map { it.toSearchProduct() }
+            .filter { item ->
+                val barcodeDup = item.barcode != null && item.barcode in seenBarcodes
+                if (!barcodeDup) {
+                    item.barcode?.let { seenBarcodes.add(it) }
+                    val nameKey = normalizeName(item.name)
+                    if (nameKey.isNotBlank()) seenKeys.add(nameKey)
+                    true
+                } else {
+                    false
+                }
+            }
+
+        val combinedLocal = personalMatches + localMatches
+        if (query.trim().length < 2) {
+            return ProductSearchOutcome(combinedLocal, RemoteSearchStatus.IDLE)
+        }
+        if (!isOnline) {
+            return ProductSearchOutcome(combinedLocal, RemoteSearchStatus.OFFLINE)
+        }
+
+        return when (val offResult = offClient.searchGermanResult(query)) {
+            is OffSearchResult.NetworkError -> {
+                ProductSearchOutcome(combinedLocal, RemoteSearchStatus.NETWORK_ERROR)
+            }
+            is OffSearchResult.Success -> {
+                val dedupedOff = offResult.products.filter { item ->
+                    val barcodeDup = item.barcode != null && item.barcode in seenBarcodes
+                    val nameKey = normalizeName(item.name)
+                    val nameDup = nameKey.length >= 4 && nameKey in seenKeys
+                    if (!barcodeDup && !nameDup) {
+                        item.barcode?.let { seenBarcodes.add(it) }
+                        if (nameKey.isNotBlank()) seenKeys.add(nameKey)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                ProductSearchOutcome(combinedLocal + dedupedOff, RemoteSearchStatus.OK)
+            }
+        }
     }
 
     suspend fun lookupBarcode(barcode: String, isOnline: Boolean): SearchProduct? {
-        localCatalog.findByBarcode(barcode)?.let { return it.toSearchProduct() }
+        val clean = LabelNutritionNormalizer.normalizeBarcode(barcode) ?: return null
+        // Priority 1: Personal confirmed products (always offline, highest precedence)
+        db.personalProductDao().findByBarcode(clean)?.let { return personalProductToSearchProduct(it) }
+        // Priority 2: Bundled local catalog (offline)
+        localCatalog.findByBarcode(clean)?.let { return it.toSearchProduct() }
+        // Priority 3: Open Food Facts (external online lookup only when online)
         if (!isOnline) return null
-        return offClient.lookupBarcode(barcode)
+        return offClient.lookupBarcode(clean)
+    }
+
+    suspend fun lookupBarcodeDetailed(barcode: String, isOnline: Boolean): BarcodeLookupOutcome {
+        val clean = LabelNutritionNormalizer.normalizeBarcode(barcode)
+            ?: return BarcodeLookupOutcome.NotFound(barcode.trim())
+        // Priority 1: Personal confirmed products (always offline, highest precedence)
+        db.personalProductDao().findByBarcode(clean)?.let {
+            return BarcodeLookupOutcome.Found(personalProductToSearchProduct(it))
+        }
+        // Priority 2: Bundled local catalog (offline)
+        localCatalog.findByBarcode(clean)?.let {
+            return BarcodeLookupOutcome.Found(it.toSearchProduct())
+        }
+        // Priority 3: Open Food Facts (external online lookup only when online)
+        if (!isOnline) return BarcodeLookupOutcome.Offline(clean)
+        return when (val remote = offClient.lookupBarcodeResult(clean)) {
+            is OffBarcodeResult.Found -> BarcodeLookupOutcome.Found(remote.product)
+            is OffBarcodeResult.NotFound -> BarcodeLookupOutcome.NotFound(clean)
+            is OffBarcodeResult.NetworkError -> BarcodeLookupOutcome.NetworkError(clean, remote.message)
+        }
     }
 
     // --- Settings & Preferences ---
@@ -557,20 +935,30 @@ class NutritionRepository(
     suspend fun setFastingEnabled(enabled: Boolean) = settings.setFastingEnabled(enabled)
     suspend fun setFastingStart(startMillis: Long?, targetHours: Int = 16) = settings.setFastingStart(startMillis, targetHours)
     suspend fun setWaterEnabled(enabled: Boolean) = settings.setWaterEnabled(enabled)
-    suspend fun saveAiDraft(text: String, photoUri: String?, isLabelScan: Boolean) = settings.saveAiDraft(text, photoUri, isLabelScan)
+    suspend fun saveAiDraft(text: String, photoUri: String?, isLabelScan: Boolean, targetDate: String? = null) =
+        settings.saveAiDraft(text, photoUri, isLabelScan, targetDate)
     suspend fun clearAiDraft() = settings.clearAiDraft()
 
     // --- AI ---
 
     suspend fun setAiProvider(provider: AiProvider) = settings.setProvider(provider)
     suspend fun setAiModel(provider: AiProvider, modelId: String) = settings.setSelectedModel(provider, modelId)
+    suspend fun setCustomBaseUrl(baseUrl: String) = settings.setCustomBaseUrl(baseUrl)
     fun saveApiKey(provider: AiProvider, rawKey: String): Boolean = vault.saveKey(provider, rawKey)
     fun deleteApiKey(provider: AiProvider) = vault.deleteKey(provider)
 
-    suspend fun testApiKey(provider: AiProvider): Result<Int> {
+    private fun resolveProviderKey(provider: AiProvider): String {
         val key = vault.getDecryptedKey(provider)
-            ?: return Result.failure(AiServiceException(AiErrorKind.MISSING_KEY))
-        val res = aiClient.fetchFreeTierModels(provider, key)
+        if (key != null) return key
+        if (!provider.requiresApiKey) return ""
+        throw AiServiceException(AiErrorKind.MISSING_KEY)
+    }
+
+    suspend fun testApiKey(provider: AiProvider): Result<Int> {
+        val currentSettings = settings.aiSettings.first()
+        val key = runCatching { resolveProviderKey(provider) }
+            .getOrElse { return Result.failure(it) }
+        val res = aiClient.fetchFreeTierModels(provider, key, currentSettings.customBaseUrl)
         res.onSuccess { list ->
             if (list.isNotEmpty()) settings.saveFetchedModels(provider, list)
         }
@@ -582,9 +970,9 @@ class NutritionRepository(
         if (!force && !currentSettings.needsRefresh(provider)) {
             return Result.success(currentSettings.modelsFor(provider))
         }
-        val key = vault.getDecryptedKey(provider)
-            ?: return Result.failure(AiServiceException(AiErrorKind.MISSING_KEY))
-        val result = aiClient.fetchFreeTierModels(provider, key)
+        val key = runCatching { resolveProviderKey(provider) }
+            .getOrElse { return Result.failure(it) }
+        val result = aiClient.fetchFreeTierModels(provider, key, currentSettings.customBaseUrl)
         result.onSuccess { list ->
             if (list.isNotEmpty()) settings.saveFetchedModels(provider, list)
         }
@@ -595,17 +983,18 @@ class NutritionRepository(
         userText: String,
         photoUri: Uri?,
         isLabelScan: Boolean,
+        labelBarcode: String? = null,
         onPhase: (String, Float) -> Unit
     ): AiEstimationResult {
         val currentSettings = settings.aiSettings.first()
         val provider = currentSettings.selectedProvider
-        val key = vault.getDecryptedKey(provider)
-            ?: throw AiServiceException(AiErrorKind.MISSING_KEY)
+        val key = resolveProviderKey(provider)
         if (currentSettings.needsRefresh(provider)) {
             runCatching {
-                aiClient.fetchFreeTierModels(provider, key).getOrNull()?.takeIf { it.isNotEmpty() }?.let {
-                    settings.saveFetchedModels(provider, it)
-                }
+                aiClient.fetchFreeTierModels(provider, key, currentSettings.customBaseUrl)
+                    .getOrNull()?.takeIf { it.isNotEmpty() }?.let {
+                        settings.saveFetchedModels(provider, it)
+                    }
             }
         }
         val updatedSettings = settings.aiSettings.first()
@@ -616,6 +1005,8 @@ class NutritionRepository(
             userText = userText,
             photoUri = photoUri,
             isLabelScan = isLabelScan,
+            labelBarcode = labelBarcode,
+            customBaseUrl = updatedSettings.customBaseUrl,
             correctionLookup = { rawName ->
                 db.aiCorrectionDao().findByNormalizedName(normalizeName(rawName))
             },
@@ -632,8 +1023,7 @@ class NutritionRepository(
     ): List<MealSuggestion> {
         val currentSettings = settings.aiSettings.first()
         val provider = currentSettings.selectedProvider
-        val key = vault.getDecryptedKey(provider)
-            ?: throw AiServiceException(AiErrorKind.MISSING_KEY)
+        val key = resolveProviderKey(provider)
         return aiClient.suggestMealsForRemainingMacros(
             provider = provider,
             modelId = currentSettings.currentModelId(),
@@ -642,7 +1032,8 @@ class NutritionRepository(
             remainingProteinG = remainingProteinG,
             remainingCarbsG = remainingCarbsG,
             remainingFatG = remainingFatG,
-            languageCode = languageCode
+            languageCode = languageCode,
+            customBaseUrl = currentSettings.customBaseUrl
         )
     }
 

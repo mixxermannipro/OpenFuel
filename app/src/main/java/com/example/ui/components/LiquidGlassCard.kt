@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,19 +81,20 @@ fun LiquidGlassCard(
 
     val interactiveMod = if (onClick != null) {
         val view = LocalView.current
+        val reducedMotion = LocalReducedMotion.current
         val interactionSource = remember { MutableInteractionSource() }
         val isPressed by interactionSource.collectIsPressedAsState()
         val scale by animateFloatAsState(
-            targetValue = if (isPressed) {
+            targetValue = if (isPressed && !reducedMotion) {
                 if (isExpressive) 0.978f else 0.968f
             } else 1f,
-            animationSpec = spring(dampingRatio = 0.58f, stiffness = 460f),
+            animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.58f, stiffness = 460f),
             label = "cardPressScale"
         )
         // Signature M3 Expressive shape-morphing on press!
         val animatedRadius by animateDpAsState(
-            targetValue = if (isExpressive && isPressed) (baseRadius - 8.dp).coerceAtLeast(14.dp) else baseRadius,
-            animationSpec = spring(dampingRatio = 0.62f, stiffness = 440f),
+            targetValue = if (isExpressive && isPressed && !reducedMotion) (baseRadius - 8.dp).coerceAtLeast(14.dp) else baseRadius,
+            animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.62f, stiffness = 440f),
             label = "cardShapeMorph"
         )
         val shape = RoundedCornerShape(animatedRadius)
@@ -189,11 +191,12 @@ fun Modifier.springClickable(
 ): Modifier = composed {
     val glass = LocalGlassTokens.current
     val view = LocalView.current
+    val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 480f),
+        targetValue = if (isPressed && !reducedMotion) 0.95f else 1f,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.56f, stiffness = 480f),
         label = "springPress"
     )
     val rippleColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
@@ -235,12 +238,17 @@ fun AnimatedIntText(
     color: Color = LocalGlassTokens.current.textPrimary,
     format: (Int) -> String = { it.toString() }
 ) {
+    val reducedMotion = LocalReducedMotion.current
     val animated by animateIntAsState(
         targetValue = value,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessLow
+            )
+        },
         label = "animatedInt"
     )
     Text(

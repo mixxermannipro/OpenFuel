@@ -146,6 +146,14 @@ class AppFormatting(
     }
 
     @Synchronized
+    fun formatDate(isoDate: String): String {
+        val parsed = runCatching { isoParser.parse(isoDate) }.getOrNull() ?: return isoDate
+        return shortDateFmt.format(parsed)
+    }
+
+    fun formatDisplayDate(isoDate: String): String = formatDate(isoDate)
+
+    @Synchronized
     fun formatShortDate(
         isoDate: String,
         todayIso: String,

@@ -9,18 +9,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
 
-class LocalProductCatalog(
-    private val context: Context,
-    private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+open class LocalProductCatalog(
+    private val context: Context?,
+    private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build(),
+    preloadedProducts: List<LocalProduct>? = null
 ) {
     @Volatile
-    private var cachedProducts: List<LocalProduct>? = null
+    private var cachedProducts: List<LocalProduct>? = preloadedProducts
 
-    suspend fun getAll(): List<LocalProduct> {
+    open suspend fun getAll(): List<LocalProduct> {
         cachedProducts?.let { return it }
+        val ctx = context ?: return emptyList()
         return withContext(Dispatchers.IO) {
             cachedProducts ?: run {
-                val json = context.assets.open("german_products.json")
+                val json = ctx.assets.open("german_products.json")
                     .bufferedReader(Charsets.UTF_8)
                     .use { it.readText() }
                 val listType = Types.newParameterizedType(List::class.java, LocalProduct::class.java)
@@ -32,13 +34,13 @@ class LocalProductCatalog(
         }
     }
 
-    suspend fun findByBarcode(barcode: String): LocalProduct? {
+    open suspend fun findByBarcode(barcode: String): LocalProduct? {
         val cleaned = barcode.trim().filter { it.isDigit() }
         if (cleaned.isEmpty()) return null
         return getAll().firstOrNull { it.barcode == cleaned }
     }
 
-    suspend fun search(query: String, limit: Int = 25): List<LocalProduct> {
+    open suspend fun search(query: String, limit: Int = 25): List<LocalProduct> {
         val q = normalize(query)
         if (q.isBlank()) return getAll().take(limit)
         val tokens = q.split(" ").filter { it.isNotBlank() }

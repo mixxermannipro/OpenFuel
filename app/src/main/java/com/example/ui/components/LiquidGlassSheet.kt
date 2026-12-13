@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,6 +70,7 @@ fun LiquidGlassSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val glass = LocalGlassTokens.current
+    val reducedMotion = LocalReducedMotion.current
     val isExpressive = glass.designStyle == AppDesignStyle.MATERIAL_EXPRESSIVE
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -94,8 +96,8 @@ fun LiquidGlassSheet(
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)),
-            exit = fadeOut(spring(stiffness = Spring.StiffnessMedium))
+            enter = fadeIn(if (reducedMotion) snap() else spring(stiffness = Spring.StiffnessMedium)),
+            exit = fadeOut(if (reducedMotion) snap() else spring(stiffness = Spring.StiffnessMedium))
         ) {
             Box(
                 modifier = Modifier
@@ -115,14 +117,22 @@ fun LiquidGlassSheet(
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(
-                initialOffsetY = { it },
-                animationSpec = spring(dampingRatio = if (isExpressive) 0.66f else 0.72f, stiffness = 360f)
-            ) + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
-            exit = slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
-            ) + fadeOut(spring(stiffness = Spring.StiffnessMedium))
+            enter = if (reducedMotion) {
+                fadeIn(snap())
+            } else {
+                slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = spring(dampingRatio = if (isExpressive) 0.66f else 0.72f, stiffness = 360f)
+                ) + fadeIn(spring(stiffness = Spring.StiffnessMedium))
+            },
+            exit = if (reducedMotion) {
+                fadeOut(snap())
+            } else {
+                slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+                ) + fadeOut(spring(stiffness = Spring.StiffnessMedium))
+            }
         ) {
             val shape = if (isExpressive) {
                 RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)

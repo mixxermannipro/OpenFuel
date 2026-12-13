@@ -10,12 +10,15 @@ import com.example.data.local.AiDraftState
 import com.example.data.local.AiSettingsState
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferencesState
+import com.example.data.local.BackupImportMode
+import com.example.data.local.BackupImportPreview
 import com.example.data.local.BackupManager
 import com.example.data.local.DailyActivityEntity
 import com.example.data.local.FavoriteFoodEntity
 import com.example.data.local.FoodEntryEntity
 import com.example.data.local.LocalProductCatalog
 import com.example.data.local.NetworkMonitor
+import com.example.data.local.PersonalProductEntity
 import com.example.data.local.RecipeEntity
 import com.example.data.local.SecureApiKeyVault
 import com.example.data.local.SettingsDataStore
@@ -35,10 +38,16 @@ import com.example.data.model.MicroNutrients
 import com.example.data.model.SearchProduct
 import com.example.data.network.AiServiceClient
 import com.example.data.network.OpenFoodFactsClient
+import com.example.data.repository.BarcodeLookupOutcome
 import com.example.data.repository.NutritionRepository
+import com.example.data.repository.RemoteSearchStatus
 import com.example.domain.AdaptiveInsight
 import com.example.domain.CalorieCalculator
 import com.example.domain.DailyNutritionTargets
+import com.example.domain.LabelNormalizationResult
+import com.example.domain.LabelNutritionDraft
+import com.example.domain.LabelNutritionNormalizer
+import com.example.domain.NutritionTotals
 import com.example.domain.WeeklyReviewSummary
 import com.example.health.HealthConnectManager
 import com.example.health.HealthConnectStatus
@@ -65,6 +74,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -78,6 +88,7 @@ data class TodayUiState(
     val dateLabel: String = NutritionRepository.todayIso(),
     val isToday: Boolean = true,
     val profile: UserProfileEntity = UserProfileEntity(),
+    val goalEnabled: Boolean = false,
     val targets: DailyNutritionTargets = CalorieCalculator.calculate(UserProfileEntity(), 0),
     val adaptiveInsight: AdaptiveInsight = AdaptiveInsight(false, 0, null, 0, 0),
     val activity: DailyActivityEntity = DailyActivityEntity(date = NutritionRepository.todayIso()),
@@ -90,13 +101,18 @@ data class TodayUiState(
     val eatenProtein: Double = 0.0,
     val eatenCarbs: Double = 0.0,
     val eatenFat: Double = 0.0,
+    val eatenKnownProtein: Double? = null,
+    val eatenKnownCarbs: Double? = null,
+    val eatenKnownFat: Double? = null,
     val eatenFiber: Double? = null,
     val eatenSugar: Double? = null,
     val eatenSalt: Double? = null,
     val dailyMicros: MicroNutrients = MicroNutrients.EMPTY,
     val isRestDay: Boolean = false,
     val waterMl: Int = 0
-)
+) {
+    val isDayEmpty: Boolean get() = entries.isEmpty()
+}
 
 @Immutable
 data class DayBarPoint(
@@ -112,18 +128,21 @@ data class DayBarPoint(
 data class HistoryUiState(
     val days7: List<DayBarPoint> = emptyList(),
     val days30: List<DayBarPoint> = emptyList(),
+    val trackedDays7: Int = 0,
+    val trackedDays30: Int = 0,
     val streakDays: Int = 0,
     val restDates: Set<String> = emptySet(),
     val avg7Kcal: Int = 0,
     val avg30Kcal: Int = 0,
     val targetKcal: Int = 2000,
+    val goalEnabled: Boolean = false,
     val weights: List<WeightLogEntity> = emptyList(),
     val weeklyReview: WeeklyReviewSummary = WeeklyReviewSummary(0, 0, null, null, null)
 )
 
 @Immutable
 data class OnboardingGateState(
-    val loaded: Boolean = false,
+    val loaded: Boolean = true,
     val needsOnboarding: Boolean = false
 )
 
@@ -158,14 +177,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val aiDraft: StateFlow<AiDraftState> = repo.aiDraft
         .stateIn(viewModelScope, SharingStarted.Eagerly, AiDraftState())
 
-    val onboardingGate: StateFlow<OnboardingGateState> = repo.profile
-        .map { profile ->
-            OnboardingGateState(
-                loaded = true,
-                needsOnboarding = profile == null || !profile.onboardingCompleted
-            )
-        }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, OnboardingGateState())
+    // Direct-to-Today start: never block the user with mandatory onboarding, account, key, or goal setup.
+    val onboardingGate: StateFlow<OnboardingGateState> = MutableStateFlow(
+        OnboardingGateState(loaded = true, needsOnboarding = false)
+    ).asStateFlow()
 
     private val _selectedDate = MutableStateFlow(NutritionRepository.todayIso())
     val selectedDate: StateFlow<String> = _selectedDate.asStateFlow()
@@ -233,24 +248,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     activeCalories = effectiveActive,
                     adaptiveOffsetKcal = core.adaptive.offsetKcal
                 )
-                val eatenKcal = core.entries.sumOf { it.calories }.roundToInt()
-                val eatenProtein = core.entries.sumOf { it.protein }
-                val eatenCarbs = core.entries.sumOf { it.carbs }
-                val eatenFat = core.entries.sumOf { it.fat }
-                val fibers = core.entries.mapNotNull { it.fiber }
-                val sugars = core.entries.mapNotNull { it.sugar }
-                val salts = core.entries.mapNotNull { it.salt }
-                val micros = core.entries.fold(MicroNutrients.EMPTY) { acc, entry ->
-                    acc + repo.parseMicros(entry.microsJson)
-                }
-                val grouped = MealType.entries.associateWith { meal ->
-                    core.entries.filter { it.mealType == meal.name }
-                }
+                val subtotal = NutritionTotals.computeSubtotal(core.entries, repo::parseMicros)
+                val grouped = NutritionTotals.groupByMeal(core.entries)
                 TodayUiState(
                     date = date,
                     dateLabel = date,
                     isToday = date == NutritionRepository.todayIso(),
                     profile = core.profile,
+                    goalEnabled = core.profile.goalEnabled,
                     targets = targets,
                     adaptiveInsight = core.adaptive,
                     activity = core.activity,
@@ -258,15 +263,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hasActiveCaloriesConflict = hasConflict,
                     entries = core.entries,
                     entriesByMeal = grouped,
-                    eatenKcal = eatenKcal,
-                    remainingKcal = targets.targetKcal - eatenKcal,
-                    eatenProtein = eatenProtein,
-                    eatenCarbs = eatenCarbs,
-                    eatenFat = eatenFat,
-                    eatenFiber = if (fibers.isEmpty()) null else fibers.sum(),
-                    eatenSugar = if (sugars.isEmpty()) null else sugars.sum(),
-                    eatenSalt = if (salts.isEmpty()) null else salts.sum(),
-                    dailyMicros = micros,
+                    eatenKcal = subtotal.roundedCalories,
+                    remainingKcal = targets.targetKcal - subtotal.roundedCalories,
+                    eatenProtein = subtotal.protein,
+                    eatenCarbs = subtotal.carbs,
+                    eatenFat = subtotal.fat,
+                    eatenKnownProtein = subtotal.knownProtein,
+                    eatenKnownCarbs = subtotal.knownCarbs,
+                    eatenKnownFat = subtotal.knownFat,
+                    eatenFiber = subtotal.fiber,
+                    eatenSugar = subtotal.sugar,
+                    eatenSalt = subtotal.salt,
+                    dailyMicros = subtotal.micros,
                     isRestDay = date in restDates,
                     waterMl = waterMl
                 )
@@ -312,11 +320,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         HistoryUiState(
             days7 = last7,
             days30 = full30,
+            trackedDays7 = nonZero7.size,
+            trackedDays30 = nonZero30.size,
             streakDays = NutritionRepository.calculateStreakWithRestDays(loggedDates, restDates),
             restDates = restDates.toSet(),
             avg7Kcal = if (nonZero7.isEmpty()) 0 else nonZero7.map { it.calories }.average().roundToInt(),
             avg30Kcal = if (nonZero30.isEmpty()) 0 else nonZero30.map { it.calories }.average().roundToInt(),
             targetKcal = targets.targetKcal,
+            goalEnabled = p.goalEnabled,
             weights = weights,
             weeklyReview = review
         )
@@ -348,11 +359,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
+    private val _searchRemoteStatus = MutableStateFlow(RemoteSearchStatus.IDLE)
+    val searchRemoteStatus: StateFlow<RemoteSearchStatus> = _searchRemoteStatus.asStateFlow()
+
+    val personalProducts: StateFlow<List<PersonalProductEntity>> = repo.personalProducts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _scannedProduct = MutableStateFlow<SearchProduct?>(null)
     val scannedProduct: StateFlow<SearchProduct?> = _scannedProduct.asStateFlow()
 
     private val _lastBarcodeNotFound = MutableStateFlow<String?>(null)
     val lastBarcodeNotFound: StateFlow<String?> = _lastBarcodeNotFound.asStateFlow()
+
+    private val _barcodeOutcome = MutableStateFlow<BarcodeLookupOutcome?>(null)
+    val barcodeOutcome: StateFlow<BarcodeLookupOutcome?> = _barcodeOutcome.asStateFlow()
+
+    private val _pendingLabelBarcode = MutableStateFlow<String?>(null)
+    val pendingLabelBarcode: StateFlow<String?> = _pendingLabelBarcode.asStateFlow()
+
+    private val _pendingLabelDraft = MutableStateFlow<LabelNutritionDraft?>(null)
+    val pendingLabelDraft: StateFlow<LabelNutritionDraft?> = _pendingLabelDraft.asStateFlow()
 
     private val _aiState = MutableStateFlow<AiEstimationState>(AiEstimationState.Idle)
     val aiState: StateFlow<AiEstimationState> = _aiState.asStateFlow()
@@ -372,14 +398,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _healthConnectGranted = MutableStateFlow(false)
     val healthConnectGranted: StateFlow<Boolean> = _healthConnectGranted.asStateFlow()
 
+    private val _grantedHealthPermissions = MutableStateFlow<Set<String>>(emptySet())
+    val grantedHealthPermissions: StateFlow<Set<String>> = _grantedHealthPermissions.asStateFlow()
+
     private val _isSyncingHealthConnect = MutableStateFlow(false)
     val isSyncingHealthConnect: StateFlow<Boolean> = _isSyncingHealthConnect.asStateFlow()
+
+    private val _pendingBackupPreview = MutableStateFlow<BackupImportPreview?>(null)
+    val pendingBackupPreview: StateFlow<BackupImportPreview?> = _pendingBackupPreview.asStateFlow()
+
+    private val _backupError = MutableStateFlow<String?>(null)
+    val backupError: StateFlow<String?> = _backupError.asStateFlow()
 
     private val _undoEntryCandidate = MutableStateFlow<FoodEntryEntity?>(null)
     val undoEntryCandidate: StateFlow<FoodEntryEntity?> = _undoEntryCandidate.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val saveInFlight = AtomicBoolean(false)
+    private val _isSavingEntry = MutableStateFlow(false)
+    val isSavingEntry: StateFlow<Boolean> = _isSavingEntry.asStateFlow()
 
     private var searchJob: Job? = null
     private var aiJob: Job? = null
@@ -391,7 +430,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _searchResults.value = repo.searchProducts("", isOnline = false)
 
             _healthConnectStatus.value = healthConnect.getStatus()
-            val granted = healthConnect.hasAllPermissions()
+            val grantedPerms = healthConnect.getGrantedPermissions()
+            _grantedHealthPermissions.value = grantedPerms
+            val granted = grantedPerms.isNotEmpty() && grantedPerms.containsAll(healthConnect.requiredPermissions)
             _healthConnectGranted.value = granted
             if (granted && appPreferences.value.healthConnectEnabled) {
                 repo.syncFromHealthConnect()
@@ -399,12 +440,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (isOnline.value) {
                 val summary = vaultSummary.value
-                if (summary.hasKey(AiProvider.GOOGLE)) {
-                    repo.refreshModelsIfNeeded(AiProvider.GOOGLE, force = false)
+                val activeProvider = aiSettings.value.selectedProvider
+                if (summary.hasKey(activeProvider) || !activeProvider.requiresApiKey) {
+                    repo.refreshModelsIfNeeded(activeProvider, force = false)
                 }
-                if (summary.hasKey(AiProvider.GROQ)) {
-                    repo.refreshModelsIfNeeded(AiProvider.GROQ, force = false)
-                }
+            }
+        }
+    }
+
+    private fun runGuardedSave(
+        onSaved: () -> Unit = {},
+        block: suspend () -> Unit
+    ) {
+        if (!saveInFlight.compareAndSet(false, true)) return
+        _isSavingEntry.value = true
+        viewModelScope.launch {
+            try {
+                block()
+                onSaved()
+            } finally {
+                saveInFlight.set(false)
+                _isSavingEntry.value = false
             }
         }
     }
@@ -436,6 +492,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectDate(isoDate: String) {
+        val today = NutritionRepository.todayIso()
+        _selectedDate.value = if (isoDate > today) today else isoDate
+    }
+
     fun jumpToToday() {
         _selectedDate.value = NutritionRepository.todayIso()
     }
@@ -446,6 +507,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAdaptiveEnabled(enabled: Boolean) {
         viewModelScope.launch { repo.setAdaptiveEnabled(enabled) }
+    }
+
+    fun setGoalEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setGoalEnabled(enabled) }
     }
 
     fun saveActiveCalories(activeCalories: Int) {
@@ -480,10 +545,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.deleteWeight(date) }
     }
 
-    fun updateFoodEntry(entry: FoodEntryEntity) {
-        viewModelScope.launch {
-            repo.updateEntry(entry, rememberCorrection = true)
-            showToast(t(R.string.toast_correction_saved))
+    fun updateFoodEntry(
+        entry: FoodEntryEntity,
+        updateTemplate: Boolean = false,
+        onSaved: () -> Unit = {}
+    ) {
+        runGuardedSave(onSaved = onSaved) {
+            repo.updateEntry(entry, rememberCorrection = updateTemplate)
+            showToast(if (updateTemplate) t(R.string.toast_correction_saved) else t(R.string.toast_saved))
         }
     }
 
@@ -585,9 +654,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun logRecipeServing(recipe: RecipeEntity, mealType: MealType, servings: Double = 1.0) {
-        viewModelScope.launch {
-            repo.logRecipeServing(_selectedDate.value, mealType, recipe, servings)
+    fun logRecipeServing(
+        recipe: RecipeEntity,
+        mealType: MealType,
+        servings: Double = 1.0,
+        date: String = _selectedDate.value,
+        onSaved: () -> Unit = {}
+    ) {
+        runGuardedSave(onSaved = onSaved) {
+            repo.logRecipeServing(date, mealType, recipe, servings)
             showToast(t(R.string.toast_recipe_logged, recipe.name))
         }
     }
@@ -596,12 +671,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
-        if (query.isBlank()) _lastBarcodeNotFound.value = null
+        if (query.isBlank()) {
+            _lastBarcodeNotFound.value = null
+            _barcodeOutcome.value = null
+        }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             if (query.trim().length >= 2) delay(240L)
             _isSearching.value = true
-            _searchResults.value = repo.searchProducts(query, isOnline = isOnline.value)
+            val outcome = repo.searchProductsDetailed(query, isOnline = isOnline.value)
+            _searchResults.value = outcome.results
+            _searchRemoteStatus.value = outcome.remoteStatus
             _isSearching.value = false
         }
     }
@@ -610,12 +690,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isSearching.value = true
             _lastBarcodeNotFound.value = null
-            val found = repo.lookupBarcode(barcode, isOnline = isOnline.value)
+            _barcodeOutcome.value = null
+            val outcome = repo.lookupBarcodeDetailed(barcode, isOnline = isOnline.value)
             _isSearching.value = false
-            if (found != null) {
-                _scannedProduct.value = found
-            } else {
-                _lastBarcodeNotFound.value = barcode
+            _barcodeOutcome.value = outcome
+            when (outcome) {
+                is BarcodeLookupOutcome.Found -> _scannedProduct.value = outcome.product
+                is BarcodeLookupOutcome.NotFound -> _lastBarcodeNotFound.value = outcome.barcode
+                is BarcodeLookupOutcome.Offline -> _lastBarcodeNotFound.value = outcome.barcode
+                is BarcodeLookupOutcome.NetworkError -> _lastBarcodeNotFound.value = outcome.barcode
             }
         }
     }
@@ -626,43 +709,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearBarcodeNotFound() {
         _lastBarcodeNotFound.value = null
+        _barcodeOutcome.value = null
+    }
+
+    fun prepareLabelDialog(barcode: String?) {
+        val clean = LabelNutritionNormalizer.normalizeBarcode(barcode)
+        _pendingLabelBarcode.value = clean
+        _pendingLabelDraft.value = null
+        if (clean != null) {
+            viewModelScope.launch {
+                val existing = repo.findPersonalProductByBarcode(clean)
+                if (existing != null) {
+                    _pendingLabelDraft.value = repo.personalProductToDraft(existing)
+                }
+            }
+        }
+    }
+
+    fun clearPendingLabelContext() {
+        _pendingLabelBarcode.value = null
+        _pendingLabelDraft.value = null
+    }
+
+    fun confirmPersonalProduct(
+        draft: LabelNutritionDraft,
+        logToMeal: MealType?,
+        portionAmount: Double?,
+        targetDate: String = _selectedDate.value,
+        onSaved: () -> Unit = {}
+    ) {
+        val normalized = LabelNutritionNormalizer.normalize(draft) as? LabelNormalizationResult.Success ?: return
+        runGuardedSave(onSaved = onSaved) {
+            val savedEntity = repo.savePersonalProduct(normalized.product)
+            if (logToMeal != null) {
+                val product = repo.personalProductToSearchProduct(savedEntity)
+                val amount = portionAmount?.takeIf { it > 0.0 } ?: normalized.product.defaultPortionAmount
+                repo.addSearchProductEntry(targetDate, logToMeal, product, amount, markFavorite = false)
+            }
+            _localProductCount.value = repo.localCatalogCount()
+            val refreshed = repo.searchProductsDetailed(_searchQuery.value, isOnline = isOnline.value)
+            _searchResults.value = refreshed.results
+            _searchRemoteStatus.value = refreshed.remoteStatus
+            _lastBarcodeNotFound.value = null
+            _barcodeOutcome.value = null
+            _pendingLabelBarcode.value = null
+            _pendingLabelDraft.value = null
+            repo.clearAiDraft()
+            _aiState.value = AiEstimationState.Idle
+            showToast(t(R.string.toast_personal_product_saved))
+        }
     }
 
     fun addProductToMeal(
         product: SearchProduct,
         mealType: MealType,
         grams: Double,
-        markFavorite: Boolean
+        markFavorite: Boolean,
+        date: String = _selectedDate.value,
+        onSaved: () -> Unit = {}
     ) {
-        viewModelScope.launch {
-            repo.addSearchProductEntry(_selectedDate.value, mealType, product, grams, markFavorite)
+        runGuardedSave(onSaved = onSaved) {
+            repo.addSearchProductEntry(date, mealType, product, grams, markFavorite)
             showToast(t(R.string.toast_saved))
         }
     }
 
-    fun addFavoriteToMeal(fav: FavoriteFoodEntity, mealType: MealType, grams: Double) {
+    fun favoriteToSearchProduct(fav: FavoriteFoodEntity): SearchProduct =
+        repo.favoriteToSearchProduct(fav)
+
+    fun addFavoriteToMeal(
+        fav: FavoriteFoodEntity,
+        mealType: MealType,
+        grams: Double,
+        date: String = _selectedDate.value,
+        onSaved: () -> Unit = {}
+    ) {
         val product = repo.favoriteToSearchProduct(fav)
-        addProductToMeal(product, mealType, grams, markFavorite = fav.isFavorite)
+        addProductToMeal(product, mealType, grams, markFavorite = fav.isFavorite, date = date, onSaved = onSaved)
     }
 
     fun toggleFavorite(fav: FavoriteFoodEntity) {
         viewModelScope.launch { repo.toggleFavorite(fav.id, !fav.isFavorite) }
     }
 
-    fun addQuickCalorieEntry(mealType: MealType, kcal: Double, proteinG: Double, label: String) {
+    fun addQuickCalorieEntry(
+        mealType: MealType,
+        kcal: Double,
+        proteinG: Double?,
+        label: String,
+        date: String = _selectedDate.value,
+        onSaved: () -> Unit = {}
+    ) {
         val title = label.trim().ifBlank { t(R.string.quick_entry) }
         addManualFood(
             mealType = mealType,
             name = title,
             grams = 100.0,
             kcal = kcal,
-            protein = proteinG,
+            protein = proteinG ?: 0.0,
             carbs = 0.0,
             fat = 0.0,
             fiber = null,
             sugar = null,
             salt = null,
-            saveAsFavorite = false
+            saveAsFavorite = false,
+            proteinUnknown = proteinG == null,
+            carbsUnknown = true,
+            fatUnknown = true,
+            date = date,
+            onSaved = onSaved
         )
     }
 
@@ -677,11 +832,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fiber: Double?,
         sugar: Double?,
         salt: Double?,
-        saveAsFavorite: Boolean
+        saveAsFavorite: Boolean,
+        brand: String = "",
+        unitSymbol: String = "g",
+        gramsPerPiece: Double? = null,
+        proteinUnknown: Boolean = false,
+        carbsUnknown: Boolean = false,
+        fatUnknown: Boolean = false,
+        date: String = _selectedDate.value,
+        onSaved: () -> Unit = {}
     ) {
-        viewModelScope.launch {
+        runGuardedSave(onSaved = onSaved) {
             repo.addManualEntry(
-                date = _selectedDate.value,
+                date = date,
                 mealType = mealType,
                 name = name,
                 grams = grams,
@@ -692,7 +855,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 totalFiber = fiber,
                 totalSugar = sugar,
                 totalSalt = salt,
-                saveAsFavorite = saveAsFavorite
+                saveAsFavorite = saveAsFavorite,
+                brand = brand,
+                unitSymbol = unitSymbol,
+                gramsPerPiece = gramsPerPiece,
+                proteinUnknown = proteinUnknown,
+                carbsUnknown = carbsUnknown,
+                fatUnknown = fatUnknown
             )
             showToast(t(R.string.toast_saved))
         }
@@ -702,8 +871,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onHealthConnectPermissionResult(grantedPermissions: Set<String>) {
         viewModelScope.launch {
-            val allGranted = grantedPermissions.containsAll(healthConnect.requiredPermissions) ||
-                healthConnect.hasAllPermissions()
+            val actual = healthConnect.getGrantedPermissions().ifEmpty { grantedPermissions }
+            _grantedHealthPermissions.value = actual
+            val allGranted = actual.isNotEmpty() && actual.containsAll(healthConnect.requiredPermissions)
             _healthConnectGranted.value = allGranted
             if (allGranted) {
                 repo.setHealthConnectEnabled(true)
@@ -712,6 +882,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repo.setHealthConnectEnabled(false)
                 showToast(t(R.string.toast_hc_permission_denied))
             }
+        }
+    }
+
+    fun refreshHealthConnectPermissions() {
+        viewModelScope.launch {
+            _healthConnectStatus.value = healthConnect.getStatus()
+            val actual = healthConnect.getGrantedPermissions()
+            _grantedHealthPermissions.value = actual
+            val allGranted = actual.isNotEmpty() && actual.containsAll(healthConnect.requiredPermissions)
+            _healthConnectGranted.value = allGranted
         }
     }
 
@@ -726,7 +906,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isSyncingHealthConnect.value = true
             _healthConnectStatus.value = healthConnect.getStatus()
-            val granted = healthConnect.hasAllPermissions()
+            val actual = healthConnect.getGrantedPermissions()
+            _grantedHealthPermissions.value = actual
+            val granted = actual.isNotEmpty() && actual.containsAll(healthConnect.requiredPermissions)
             _healthConnectGranted.value = granted
             val snap = if (granted) repo.syncFromHealthConnect() else null
             _isSyncingHealthConnect.value = false
@@ -811,12 +993,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importJson(uri: Uri) {
+    fun inspectBackupJson(uri: Uri) {
         viewModelScope.launch {
-            repo.backupManager.importJson(uri)
-                .onSuccess { showToast(t(R.string.toast_import_ok)) }
-                .onFailure { showToast(t(R.string.toast_import_error)) }
+            _backupError.value = null
+            repo.backupManager.inspectJson(uri)
+                .onSuccess { preview ->
+                    _pendingBackupPreview.value = preview
+                }
+                .onFailure {
+                    _pendingBackupPreview.value = null
+                    _backupError.value = t(R.string.backup_corrupt_error)
+                    showToast(t(R.string.backup_corrupt_error))
+                }
         }
+    }
+
+    fun confirmBackupImport(mode: BackupImportMode) {
+        val preview = _pendingBackupPreview.value ?: return
+        _pendingBackupPreview.value = null
+        viewModelScope.launch {
+            repo.backupManager.applyImport(preview.rawJson, mode)
+                .onSuccess { result ->
+                    _localProductCount.value = repo.localCatalogCount()
+                    val refreshed = repo.searchProductsDetailed(_searchQuery.value, isOnline = isOnline.value)
+                    _searchResults.value = refreshed.results
+                    _searchRemoteStatus.value = refreshed.remoteStatus
+                    showToast(t(R.string.backup_import_done_fmt, result.totalImported, result.skippedDuplicates))
+                }.onFailure {
+                    _backupError.value = t(R.string.backup_corrupt_error)
+                    showToast(t(R.string.backup_corrupt_error))
+                }
+        }
+    }
+
+    fun dismissBackupPreview() {
+        _pendingBackupPreview.value = null
+    }
+
+    fun clearBackupError() {
+        _backupError.value = null
+    }
+
+    fun deleteAllLocalData() {
+        viewModelScope.launch {
+            repo.deleteAllLocalData()
+            _undoEntryCandidate.value = null
+            _pendingBackupPreview.value = null
+            _localProductCount.value = repo.localCatalogCount()
+            val refreshed = repo.searchProductsDetailed("", isOnline = false)
+            _searchResults.value = refreshed.results
+            _searchRemoteStatus.value = refreshed.remoteStatus
+            showToast(t(R.string.toast_local_data_deleted))
+        }
+    }
+
+    fun importJson(uri: Uri) {
+        inspectBackupJson(uri)
     }
 
     // --- AI Settings, Vault & Key Test ---
@@ -825,7 +1057,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _keyTestState.value = KeyTestState.Idle
         viewModelScope.launch {
             repo.setAiProvider(provider)
-            if (vaultSummary.value.hasKey(provider) && isOnline.value) {
+            if ((vaultSummary.value.hasKey(provider) || !provider.requiresApiKey) && isOnline.value) {
                 refreshModels(provider, force = false)
             }
         }
@@ -833,6 +1065,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectAiModel(provider: AiProvider, modelId: String) {
         viewModelScope.launch { repo.setAiModel(provider, modelId) }
+    }
+
+    fun setCustomAiBaseUrl(baseUrl: String) {
+        viewModelScope.launch {
+            repo.setCustomBaseUrl(baseUrl)
+            showToast(t(R.string.toast_saved))
+        }
     }
 
     fun saveApiKey(provider: AiProvider, rawKey: String) {
@@ -855,9 +1094,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _keyTestState.value = KeyTestState.Idle
     }
 
+    private fun canReachProvider(provider: AiProvider = aiSettings.value.selectedProvider): Boolean {
+        if (isOnline.value) return true
+        if (provider != AiProvider.CUSTOM) return false
+        val url = aiSettings.value.customBaseUrl.trim().lowercase()
+        return url.startsWith("http://127.0.0.1") ||
+            url.startsWith("http://localhost") ||
+            url.startsWith("http://10.0.2.2")
+    }
+
     fun testApiKey(provider: AiProvider) {
         viewModelScope.launch {
-            if (!isOnline.value) {
+            if (!canReachProvider(provider)) {
                 _keyTestState.value = KeyTestState.Failure(AiErrorKind.NETWORK)
                 return@launch
             }
@@ -874,7 +1122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshModels(provider: AiProvider, force: Boolean = true) {
         viewModelScope.launch {
-            if (!isOnline.value) {
+            if (!canReachProvider(provider)) {
                 if (force) showToast(t(R.string.ai_err_network))
                 return@launch
             }
@@ -890,11 +1138,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- AI Draft Persistence ---
+    // --- AI Draft Persistence (preserves targetDate across restarts & midnight without silent re-dating) ---
 
-    fun saveAiDraft(text: String, photoUri: String?, isLabelScan: Boolean) {
+    fun saveAiDraft(
+        text: String,
+        photoUri: String?,
+        isLabelScan: Boolean,
+        targetDate: String? = _selectedDate.value
+    ) {
         viewModelScope.launch {
-            repo.saveAiDraft(text, photoUri, isLabelScan)
+            repo.saveAiDraft(text, photoUri, isLabelScan, targetDate)
         }
     }
 
@@ -911,11 +1164,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _aiState.value = AiEstimationState.Idle
     }
 
-    fun startAiEstimation(userText: String, photoUri: Uri?, isLabelScan: Boolean = false) {
+    fun startAiEstimation(
+        userText: String,
+        photoUri: Uri?,
+        isLabelScan: Boolean = false,
+        labelBarcode: String? = null,
+        targetDate: String = _selectedDate.value
+    ) {
         viewModelScope.launch {
-            repo.saveAiDraft(userText, photoUri?.toString(), isLabelScan)
+            repo.saveAiDraft(userText, photoUri?.toString(), isLabelScan, targetDate)
         }
-        if (!isOnline.value) {
+        if (!canReachProvider()) {
             _aiState.value = AiEstimationState.Error(
                 message = t(AiErrorKind.NETWORK.messageRes),
                 elapsedSeconds = 0.0,
@@ -952,6 +1211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     userText = userText,
                     photoUri = photoUri,
                     isLabelScan = isLabelScan,
+                    labelBarcode = labelBarcode ?: _pendingLabelBarcode.value,
                     onPhase = { _, progress ->
                         currentProgress = progress
                     }
@@ -971,23 +1231,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateAiEstimatedItem(updated: AiEstimatedItem, rememberCorrection: Boolean = true) {
+    /**
+     * Updates an ingredient strictly in the current pre-save AI result (never overwrites saved
+     * correction templates unless the user explicitly opts in when saving).
+     */
+    fun updateAiEstimatedItem(updated: AiEstimatedItem) {
         val current = _aiState.value as? AiEstimationState.Success ?: return
-        val marked = updated.copy(fromUserCorrection = true)
+        val marked = updated.copy(
+            fromUserCorrection = true,
+            reusedSavedCorrection = false,
+            editedInSession = true
+        )
         val newList = current.result.items.map { if (it.id == updated.id) marked else it }
         _aiState.value = AiEstimationState.Success(current.result.copy(items = newList))
-        if (rememberCorrection) {
-            viewModelScope.launch {
-                repo.saveUserCorrection(
-                    name = updated.name,
-                    preferredGrams = updated.portionGrams,
-                    kcalPer100g = updated.kcalPer100g,
-                    proteinPer100g = updated.proteinPer100g,
-                    carbsPer100g = updated.carbsPer100g,
-                    fatPer100g = updated.fatPer100g
-                )
-            }
-        }
+    }
+
+    fun addCustomAiItem(
+        name: String,
+        portionGrams: Double,
+        kcalPer100g: Double,
+        proteinPer100g: Double,
+        carbsPer100g: Double,
+        fatPer100g: Double
+    ) {
+        val current = _aiState.value as? AiEstimationState.Success ?: return
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || portionGrams <= 0.0) return
+        val added = AiEstimatedItem(
+            id = UUID.randomUUID().toString(),
+            name = cleanName,
+            brand = "",
+            portionGrams = portionGrams,
+            kcalPer100g = kcalPer100g.coerceAtLeast(0.0),
+            proteinPer100g = proteinPer100g.coerceAtLeast(0.0),
+            carbsPer100g = carbsPer100g.coerceAtLeast(0.0),
+            fatPer100g = fatPer100g.coerceAtLeast(0.0),
+            fiberPer100g = null,
+            sugarPer100g = null,
+            saltPer100g = null,
+            microsPer100g = MicroNutrients.EMPTY,
+            fromUserCorrection = true,
+            reusedSavedCorrection = false,
+            editedInSession = true
+        )
+        _aiState.value = AiEstimationState.Success(current.result.copy(items = current.result.items + added))
     }
 
     fun applyAiAssumptionDelta(kind: AssumptionChipKind) {
@@ -1011,7 +1298,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         items[fatIdx] = target.copy(
                             kcalPer100g = newTotalKcal / factor,
                             fatPer100g = newTotalFat / factor,
-                            fromUserCorrection = true
+                            fromUserCorrection = true,
+                            reusedSavedCorrection = false,
+                            editedInSession = true
                         )
                     }
                 }
@@ -1032,7 +1321,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sugarPer100g = null,
                         saltPer100g = null,
                         microsPer100g = MicroNutrients.EMPTY,
-                        fromUserCorrection = true
+                        fromUserCorrection = true,
+                        reusedSavedCorrection = false,
+                        editedInSession = true
                     )
                 )
             }
@@ -1052,7 +1343,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sugarPer100g = null,
                         saltPer100g = null,
                         microsPer100g = MicroNutrients.EMPTY,
-                        fromUserCorrection = true
+                        fromUserCorrection = true,
+                        reusedSavedCorrection = false,
+                        editedInSession = true
                     )
                 )
             }
@@ -1066,13 +1359,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _aiState.value = AiEstimationState.Success(current.result.copy(items = newList))
     }
 
-    fun saveAiEstimatedItems(mealType: MealType) {
+    fun saveAiEstimatedItems(
+        mealType: MealType,
+        updateSavedTemplates: Boolean = false,
+        targetDate: String = _selectedDate.value,
+        onSaved: () -> Unit = {}
+    ) {
         val current = _aiState.value as? AiEstimationState.Success ?: return
         if (current.result.items.isEmpty()) return
-        viewModelScope.launch {
-            repo.addAiItems(_selectedDate.value, mealType, current.result.items)
+        runGuardedSave(onSaved = onSaved) {
+            repo.addAiItems(
+                date = targetDate,
+                mealType = mealType,
+                items = current.result.items,
+                updateSavedTemplates = updateSavedTemplates
+            )
             repo.clearAiDraft()
-            showToast(t(R.string.toast_saved))
+            showToast(if (updateSavedTemplates) t(R.string.toast_correction_saved) else t(R.string.toast_saved))
             _aiState.value = AiEstimationState.Idle
         }
     }
@@ -1084,7 +1387,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runMacroCoach() {
-        if (!isOnline.value) {
+        if (!canReachProvider()) {
             _macroCoachState.value = MacroCoachState.Error(
                 message = t(AiErrorKind.NETWORK.messageRes),
                 errorKind = AiErrorKind.NETWORK
