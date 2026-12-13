@@ -81,7 +81,7 @@ OpenFuel macht das Gegenteil:
 
 OpenFuel befindet sich in aktiver Entwicklung. Bitte unterscheide klar zwischen **CI-Testdownloads** und einem **späteren öffentlichen Release**:
 
-- **Öffentliches Release (signiert):** Noch nicht veröffentlicht. Sobald der Besitzer das erste signierte Release freigibt, erscheint es regulär unter *GitHub Releases* (mit geprüfter Signatur, Versionsdaten und optionaler Play-Store-AAB).
+- **Öffentliches Release (signiert):** Version **0.0.1** ist unter [GitHub Releases](https://github.com/mixxermannipro/OpenFuel/releases/tag/v0.0.1) verfügbar (mit geprüfter Signatur, Versionsdaten und Play-Store-AAB `OpenFuel-v0.0.1.aab`).
 - **CI-Testdownload (Debug-APK für Entwickler & Tester):** Unter *Actions → Android CI* entsteht bei Code-Änderungen ein zeitlich begrenztes Debug-Artefakt (`openfuel-debug-apk`) mit Wegwerf-Debug-Signatur. Es dient ausschließlich zum Testen und ist nicht update-kompatibel mit einem späteren signierten Release.
 
 ### Selbst bauen

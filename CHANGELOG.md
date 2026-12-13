@@ -10,7 +10,9 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 - Landingpage unter `docs/` für GitHub Pages
 - Professionelle Open-Source-Dokumentation: README, SECURITY, CONTRIBUTING, CODE_OF_CONDUCT, PRIVACY, Issue- und PR-Vorlagen
 
-## [0.1.0] - 2026-12-12
+## [0.0.1] - 2026-12-13
+
+Erste offizielle GitHub-Veröffentlichung (signierte Release-APK und AAB).
 
 ### Hinzugefügt
 - Erste native Android-Version in Kotlin und Jetpack Compose
