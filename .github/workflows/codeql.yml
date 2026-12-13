@@ -29,18 +29,30 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # Buildless ("none"), solange der CodeQL-Extraktor Kotlin 2.5 noch nicht
-      # im Manual-Modus kann (Fehler: "Kotlin version 2.5.0 is too recent.
-      # CodeQL currently supports versions below 2.4.30"). Sobald CodeQL
-      # Kotlin 2.5 unterstuetzt, auf build-mode: manual zurueckwechseln und
-      # den manuellen Build (inkl. Wegwerf-Debug-Keystore wie in Android CI) wiederherstellen.
+      # v4 statt v3 (v3 wird im Dezember 2026 abgeschaltet). Der neuere
+      # CodeQL-Bundle in v4 unterstuetzt die im Projekt genutzte Kotlin-Version
+      # 2.5 im Manual-Modus (v3/2.27.6 lehnte sie ab: "supports versions below 2.4.30").
       - name: CodeQL initialisieren
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
-          build-mode: none
+          build-mode: manual
+
+      # Die App erwartet eine debug.keystore im Projekt-Root (AI-Studio-Template).
+      # Ohne diesen Schritt schlaegt validateSigningDebug fehl (Keystore not found).
+      - name: Wegwerf-Debug-Keystore erzeugen (wie in Android CI)
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: App bauen (für CodeQL)
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: CodeQL Analyse ausführen
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: "/language:java-kotlin"
