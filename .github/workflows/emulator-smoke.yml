@@ -24,7 +24,7 @@ permissions:
 jobs:
   smoke:
     name: Debug-APK Starttest (API ${{ matrix.api-level }})
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
