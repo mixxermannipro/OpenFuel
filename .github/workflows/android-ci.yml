@@ -55,7 +55,7 @@ jobs:
 
       - name: JDK 17 einrichten
         if: steps.changes.outputs.code == 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
